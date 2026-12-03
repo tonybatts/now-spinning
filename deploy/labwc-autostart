@@ -1,0 +1,2 @@
+(sleep 3 && chromium --kiosk --password-store=basic --noerrdialogs --disable-infobars --disable-session-crashed-bubble http://127.0.0.1:8080\) &
+(sleep 6 && wlrctl pointer move 5000 5000) &
