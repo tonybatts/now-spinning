@@ -255,11 +255,12 @@ KIOSK_HTML = """<!doctype html>
         var(--bg-base);
       color: #f3f4f6;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      height: 100vh;
+      min-height: 100dvh;
       display: flex;
       align-items: center;
       justify-content: center;
-      overflow: hidden;
+      overflow-x: hidden;
+      padding: 24px;
       transition: background 1.2s ease;
     }
     .card {
@@ -267,6 +268,7 @@ KIOSK_HTML = """<!doctype html>
       align-items: center;
       gap: 48px;
       max-width: 1100px;
+      width: 100%;
       padding: 40px;
       border-radius: 24px;
       background: rgba(17, 19, 24, 0.68);
@@ -298,6 +300,9 @@ KIOSK_HTML = """<!doctype html>
       text-transform: uppercase;
       flex-shrink: 0;
     }
+    .meta {
+      min-width: 0;
+    }
     .label {
       font-size: 0.9rem;
       letter-spacing: 0.16em;
@@ -311,19 +316,23 @@ KIOSK_HTML = """<!doctype html>
       font-weight: 700;
       line-height: 1.15;
       margin-bottom: 14px;
+      word-wrap: break-word;
     }
     .artist {
       font-size: 1.8rem;
       color: #e5e7eb;
       margin-bottom: 10px;
+      word-wrap: break-word;
     }
     .album {
       font-size: 1.25rem;
       color: #9ca3af;
+      word-wrap: break-word;
     }
     .idle {
       text-align: center;
       color: #6b7280;
+      padding: 16px;
     }
     .idle h1 {
       font-size: 2.2rem;
@@ -335,6 +344,47 @@ KIOSK_HTML = """<!doctype html>
     .idle p {
       font-size: 1.1rem;
       color: #4b5563;
+    }
+
+    @media (max-width: 768px) {
+      body {
+        padding: 16px;
+      }
+      .card {
+        flex-direction: column;
+        text-align: center;
+        gap: 24px;
+        padding: 24px 20px;
+        border-radius: 20px;
+      }
+      .art,
+      .art-placeholder {
+        width: min(64vw, 240px);
+        height: min(64vw, 240px);
+        border-radius: 14px;
+      }
+      .label {
+        font-size: 0.78rem;
+        letter-spacing: 0.14em;
+        margin-bottom: 8px;
+      }
+      .title {
+        font-size: 1.75rem;
+        margin-bottom: 8px;
+      }
+      .artist {
+        font-size: 1.15rem;
+        margin-bottom: 6px;
+      }
+      .album {
+        font-size: 0.95rem;
+      }
+      .idle h1 {
+        font-size: 1.5rem;
+      }
+      .idle p {
+        font-size: 0.95rem;
+      }
     }
   </style>
 </head>
@@ -427,7 +477,7 @@ KIOSK_HTML = """<!doctype html>
         const albumHtml = data.album ? `<div class="album">${escapeHtml(data.album)}</div>` : "";
         app.innerHTML = `
           ${artHtml}
-          <div>
+          <div class="meta">
             <div class="label">Now Playing</div>
             <div class="title">${escapeHtml(data.title)}</div>
             <div class="artist">${escapeHtml(data.artist)}</div>
@@ -457,7 +507,7 @@ METER_HTML = """<!doctype html>
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <title>Vinyl Level Meter</title>
@@ -467,51 +517,69 @@ METER_HTML = """<!doctype html>
       background: #0b0c0e;
       color: #f3f4f6;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      min-height: 100vh;
-      padding: 24px 18px 36px;
+      height: 100dvh;
+      overflow: hidden;
+      overscroll-behavior: none;
+      padding:
+        calc(14px + env(safe-area-inset-top))
+        calc(16px + env(safe-area-inset-right))
+        calc(14px + env(safe-area-inset-bottom))
+        calc(16px + env(safe-area-inset-left));
       display: flex;
       justify-content: center;
     }
     .wrap {
       width: 100%;
       max-width: 480px;
+      height: 100%;
       display: flex;
       flex-direction: column;
-      gap: 16px;
+      justify-content: space-between;
+      gap: 10px;
     }
     .panel {
       background: #14171d;
       border: 1px solid #242934;
       border-radius: 16px;
-      padding: 18px;
+      padding: 14px 16px;
+    }
+    .meter-panel {
+      flex: 1 1 auto;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-height: 0;
     }
     .eyebrow {
-      font-size: 0.75rem;
+      font-size: 0.72rem;
       letter-spacing: 0.14em;
       text-transform: uppercase;
       color: #9ca3af;
-      margin-bottom: 6px;
+      margin-bottom: 4px;
     }
     .rms-readout {
-      font-size: 2.5rem;
+      font-size: 2.25rem;
       font-weight: 700;
+      line-height: 1.05;
       font-variant-numeric: tabular-nums;
     }
     .meta-row {
       display: flex;
       justify-content: space-between;
-      font-size: 0.9rem;
+      gap: 8px;
+      font-size: 0.85rem;
       color: #9ca3af;
       margin-top: 8px;
+      font-variant-numeric: tabular-nums;
     }
     .bar-track {
       position: relative;
-      height: 22px;
+      height: 20px;
       background: #0b0c0e;
       border-radius: 999px;
       overflow: hidden;
       border: 1px solid #262b36;
-      margin-top: 14px;
+      margin-top: 12px;
     }
     .bar-fill {
       height: 100%;
@@ -532,38 +600,58 @@ METER_HTML = """<!doctype html>
     .status-grid {
       display: grid;
       grid-template-columns: 1fr 1fr;
-      gap: 12px;
+      gap: 10px;
     }
     .kv-label {
-      font-size: 0.75rem;
+      font-size: 0.72rem;
       text-transform: uppercase;
       letter-spacing: 0.1em;
       color: #9ca3af;
       margin-bottom: 4px;
     }
     .kv-val {
-      font-size: 1.05rem;
+      font-size: 1rem;
       font-weight: 600;
+      line-height: 1.25;
+      font-variant-numeric: tabular-nums;
+    }
+    .kv-val.open { color: #34d399; }
+    .kv-val.muted { color: #fbbf24; }
+    .kv-val.closed { color: #9ca3af; }
+    .kv-sub {
+      color: #9ca3af;
+      font-size: 0.78rem;
+      margin-top: 3px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .track-title {
-      font-size: 1.2rem;
+      font-size: 1.05rem;
       font-weight: 700;
-      margin-bottom: 4px;
+      margin-bottom: 2px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     .track-sub {
       color: #9ca3af;
-      font-size: 0.95rem;
+      font-size: 0.85rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
     a.back-link {
       color: #93c5fd;
       text-decoration: none;
-      font-size: 0.9rem;
+      font-size: 0.85rem;
+      align-self: flex-start;
     }
   </style>
 </head>
 <body>
   <div class="wrap">
-    <div class="panel">
+    <div class="panel meter-panel">
       <div class="eyebrow">Live Input RMS</div>
       <div class="rms-readout" id="rmsVal">0.0</div>
       <div class="bar-track">
@@ -573,6 +661,19 @@ METER_HTML = """<!doctype html>
       <div class="meta-row">
         <span id="gateState">Below threshold</span>
         <span id="threshLabel">Threshold: 150.0</span>
+      </div>
+    </div>
+
+    <div class="status-grid">
+      <div class="panel">
+        <div class="kv-label">Audio Gate State</div>
+        <div class="kv-val" id="audioGateTile">--</div>
+        <div class="kv-sub" id="audioGateSub">Checking signal...</div>
+      </div>
+      <div class="panel">
+        <div class="kv-label">Threshold Delta</div>
+        <div class="kv-val" id="deltaVal">--</div>
+        <div class="kv-sub" id="deltaSub">vs. silence floor</div>
       </div>
     </div>
 
@@ -599,6 +700,37 @@ METER_HTML = """<!doctype html>
   <script>
     const SCALE_MAX = 1500.0;
 
+    function updateGateDiagnostics(rms, thresh, cdActive) {
+      const gateEl = document.getElementById("audioGateTile");
+      const gateSubEl = document.getElementById("audioGateSub");
+      const deltaEl = document.getElementById("deltaVal");
+      const deltaSubEl = document.getElementById("deltaSub");
+
+      gateEl.classList.remove("open", "muted", "closed");
+
+      const diff = rms - thresh;
+      const sign = diff >= 0 ? "+" : "";
+      deltaEl.textContent = `${sign}${diff.toFixed(1)}`;
+      deltaSubEl.textContent = diff >= 0 ? "Above threshold" : "Below threshold";
+
+      if (!cdActive) {
+        gateEl.textContent = "Gate Closed";
+        gateEl.classList.add("closed");
+        gateSubEl.textContent = "Denon input inactive";
+        return;
+      }
+
+      if (rms >= thresh) {
+        gateEl.textContent = "Audio Gated Open";
+        gateEl.classList.add("open");
+        gateSubEl.textContent = "Capturing / recognizing";
+      } else {
+        gateEl.textContent = "Below Threshold";
+        gateEl.classList.add("muted");
+        gateSubEl.textContent = "Silence / noise floor";
+      }
+    }
+
     async function pollMeter() {
       try {
         const res = await fetch("/api/now-playing", { cache: "no-store" });
@@ -606,6 +738,7 @@ METER_HTML = """<!doctype html>
         const rms = Number(d.rms || 0);
         const thresh = Number(d.threshold || 150);
         const above = rms >= thresh;
+        const cdActive = Boolean(d.cd_active);
 
         document.getElementById("rmsVal").textContent = rms.toFixed(1);
         const pct = Math.min(100, Math.max(0, (rms / SCALE_MAX) * 100));
@@ -618,7 +751,9 @@ METER_HTML = """<!doctype html>
         document.getElementById("threshLabel").textContent = "Threshold: " + thresh.toFixed(1);
         document.getElementById("gateState").textContent = above ? "Above threshold (active)" : "Below threshold (idle)";
 
-        document.getElementById("denonStatus").textContent = d.cd_active ? "CD / Active" : "Standby / Other";
+        updateGateDiagnostics(rms, thresh, cdActive);
+
+        document.getElementById("denonStatus").textContent = cdActive ? "CD / Active" : "Standby / Other";
         if (d.updated_at) {
           document.getElementById("updatedAt").textContent = new Date(d.updated_at * 1000).toLocaleTimeString();
         }
