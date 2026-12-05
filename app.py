@@ -65,7 +65,7 @@ def _check_denon_cd_sync(
                             elif line == "PWSTANDBY":
                                 power_on = False
                             elif line.startswith("SI") and not line.startswith("SI?"):
-                                is_cd = (line == "SICD")
+                                is_cd = line == "SICD"
                     except socket.timeout:
                         continue
     except OSError:
@@ -151,11 +151,13 @@ class NowPlayingService:
         self.shazam = Shazam()
         self.state: Dict[str, Any] = {
             "playing": False,
+            "cd_active": False,
             "title": "",
             "artist": "",
             "album": "",
             "cover_url": "",
             "rms": 0.0,
+            "threshold": SILENCE_RMS_THRESHOLD,
             "updated_at": int(time.time()),
         }
         self._last_lookup_at = 0.0
@@ -163,7 +165,11 @@ class NowPlayingService:
 
     async def recognition_loop(self) -> None:
         while True:
-            if not await is_denon_cd_active():
+            cd_active = await is_denon_cd_active()
+            self.state["cd_active"] = cd_active
+            self.state["threshold"] = SILENCE_RMS_THRESHOLD
+
+            if not cd_active:
                 if self.state["playing"]:
                     print("[idle] Denon not on CD/ON -> clearing state")
                 self.state["playing"] = False
@@ -182,6 +188,7 @@ class NowPlayingService:
             try:
                 rms = await record_wav_clip(tmp_path, CLIP_SECONDS)
                 self.state["rms"] = round(rms, 1)
+                self.state["updated_at"] = int(time.time())
 
                 if rms < SILENCE_RMS_THRESHOLD:
                     if self.state["playing"]:
@@ -235,9 +242,17 @@ KIOSK_HTML = """<!doctype html>
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Vinyl Now Playing</title>
   <style>
+    :root {
+      --bg-base: #0b0c0e;
+      --bg-glow: rgba(99, 102, 241, 0.22);
+      --accent: #a5b4fc;
+      --border-tint: rgba(255, 255, 255, 0.12);
+    }
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      background: #0b0c0e;
+      background:
+        radial-gradient(circle at 22% 50%, var(--bg-glow), transparent 58%),
+        var(--bg-base);
       color: #f3f4f6;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       height: 100vh;
@@ -245,6 +260,7 @@ KIOSK_HTML = """<!doctype html>
       align-items: center;
       justify-content: center;
       overflow: hidden;
+      transition: background 1.2s ease;
     }
     .card {
       display: flex;
@@ -252,6 +268,11 @@ KIOSK_HTML = """<!doctype html>
       gap: 48px;
       max-width: 1100px;
       padding: 40px;
+      border-radius: 24px;
+      background: rgba(17, 19, 24, 0.68);
+      border: 1px solid var(--border-tint);
+      backdrop-filter: blur(12px);
+      transition: border-color 1.2s ease;
     }
     .art {
       width: 340px;
@@ -281,8 +302,9 @@ KIOSK_HTML = """<!doctype html>
       font-size: 0.9rem;
       letter-spacing: 0.16em;
       text-transform: uppercase;
-      color: #9ca3af;
+      color: var(--accent);
       margin-bottom: 12px;
+      transition: color 1.2s ease;
     }
     .title {
       font-size: 3rem;
@@ -292,7 +314,7 @@ KIOSK_HTML = """<!doctype html>
     }
     .artist {
       font-size: 1.8rem;
-      color: #d1d5db;
+      color: #e5e7eb;
       margin-bottom: 10px;
     }
     .album {
@@ -322,6 +344,71 @@ KIOSK_HTML = """<!doctype html>
     <p>Waiting for vinyl playback...</p>
   </div>
   <script>
+    let currentCoverUrl = "";
+
+    function resetTheme() {
+      const root = document.documentElement;
+      root.style.setProperty("--bg-glow", "rgba(99, 102, 241, 0.22)");
+      root.style.setProperty("--accent", "#a5b4fc");
+      root.style.setProperty("--border-tint", "rgba(255, 255, 255, 0.12)");
+    }
+
+    function applyPaletteFromImage(url) {
+      if (!url) {
+        currentCoverUrl = "";
+        resetTheme();
+        return;
+      }
+      if (url === currentCoverUrl) return;
+      currentCoverUrl = url;
+
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      img.onload = () => {
+        try {
+          const canvas = document.createElement("canvas");
+          const size = 48;
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, size, size);
+          const data = ctx.getImageData(0, 0, size, size).data;
+
+          let rSum = 0, gSum = 0, bSum = 0, count = 0;
+          let best = { r: 165, g: 180, b: 252, score: -1 };
+
+          for (let i = 0; i < data.length; i += 4) {
+            const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
+            if (a < 128) continue;
+            rSum += r; gSum += g; bSum += b; count++;
+
+            const maxC = Math.max(r, g, b);
+            const minC = Math.min(r, g, b);
+            const sat = maxC === 0 ? 0 : (maxC - minC) / maxC;
+            const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+            const score = sat * (lum > 0.18 && lum < 0.92 ? 1.2 : 0.4);
+            if (score > best.score) {
+              best = { r, g, b, score };
+            }
+          }
+
+          if (count > 0) {
+            const avgR = Math.round(rSum / count);
+            const avgG = Math.round(gSum / count);
+            const avgB = Math.round(bSum / count);
+            const root = document.documentElement;
+            root.style.setProperty("--bg-glow", `rgba(${avgR}, ${avgG}, ${avgB}, 0.36)`);
+            root.style.setProperty("--accent", `rgb(${best.r}, ${best.g}, ${best.b})`);
+            root.style.setProperty("--border-tint", `rgba(${best.r}, ${best.g}, ${best.b}, 0.32)`);
+          }
+        } catch (_) {
+          resetTheme();
+        }
+      };
+      img.onerror = () => resetTheme();
+      img.src = url;
+    }
+
     async function refresh() {
       try {
         const res = await fetch("/api/now-playing", { cache: "no-store" });
@@ -330,11 +417,12 @@ KIOSK_HTML = """<!doctype html>
         if (!data.playing) {
           app.className = "idle";
           app.innerHTML = '<h1>Turntable Idle</h1><p>Waiting for vinyl playback...</p>';
+          applyPaletteFromImage("");
           return;
         }
         app.className = "card";
         const artHtml = data.cover_url
-          ? `<img class="art" src="${data.cover_url}" alt="Cover Art" />`
+          ? `<img class="art" src="${escapeHtml(data.cover_url)}" alt="Cover Art" />`
           : `<div class="art-placeholder">Vinyl</div>`;
         const albumHtml = data.album ? `<div class="album">${escapeHtml(data.album)}</div>` : "";
         app.innerHTML = `
@@ -346,8 +434,10 @@ KIOSK_HTML = """<!doctype html>
             ${albumHtml}
           </div>
         `;
+        applyPaletteFromImage(data.cover_url || "");
       } catch (_) {}
     }
+
     function escapeHtml(str) {
       return String(str || "")
         .replace(/&/g, '\x26amp;')
@@ -355,8 +445,196 @@ KIOSK_HTML = """<!doctype html>
         .replace(/>/g, '\x26gt;')
         .replace(/"/g, '\x26quot;');
     }
+
     refresh();
     setInterval(refresh, 2500);
+  </script>
+</body>
+</html>
+"""
+
+METER_HTML = """<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Vinyl Level Meter</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0b0c0e;
+      color: #f3f4f6;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      padding: 24px 18px 36px;
+      display: flex;
+      justify-content: center;
+    }
+    .wrap {
+      width: 100%;
+      max-width: 480px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .panel {
+      background: #14171d;
+      border: 1px solid #242934;
+      border-radius: 16px;
+      padding: 18px;
+    }
+    .eyebrow {
+      font-size: 0.75rem;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #9ca3af;
+      margin-bottom: 6px;
+    }
+    .rms-readout {
+      font-size: 2.5rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .meta-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.9rem;
+      color: #9ca3af;
+      margin-top: 8px;
+    }
+    .bar-track {
+      position: relative;
+      height: 22px;
+      background: #0b0c0e;
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid #262b36;
+      margin-top: 14px;
+    }
+    .bar-fill {
+      height: 100%;
+      width: 0%;
+      background: #34d399;
+      transition: width 0.25s ease, background 0.25s ease;
+    }
+    .bar-fill.below {
+      background: #60a5fa;
+    }
+    .thresh-line {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 2px;
+      background: #fbbf24;
+    }
+    .status-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 12px;
+    }
+    .kv-label {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: #9ca3af;
+      margin-bottom: 4px;
+    }
+    .kv-val {
+      font-size: 1.05rem;
+      font-weight: 600;
+    }
+    .track-title {
+      font-size: 1.2rem;
+      font-weight: 700;
+      margin-bottom: 4px;
+    }
+    .track-sub {
+      color: #9ca3af;
+      font-size: 0.95rem;
+    }
+    a.back-link {
+      color: #93c5fd;
+      text-decoration: none;
+      font-size: 0.9rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="panel">
+      <div class="eyebrow">Live Input RMS</div>
+      <div class="rms-readout" id="rmsVal">0.0</div>
+      <div class="bar-track">
+        <div class="bar-fill below" id="rmsBar"></div>
+        <div class="thresh-line" id="threshMarker" title="Silence Threshold"></div>
+      </div>
+      <div class="meta-row">
+        <span id="gateState">Below threshold</span>
+        <span id="threshLabel">Threshold: 150.0</span>
+      </div>
+    </div>
+
+    <div class="status-grid">
+      <div class="panel">
+        <div class="kv-label">Denon Input</div>
+        <div class="kv-val" id="denonStatus">Checking...</div>
+      </div>
+      <div class="panel">
+        <div class="kv-label">Last Update</div>
+        <div class="kv-val" id="updatedAt">--:--:--</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="eyebrow">Current Match</div>
+      <div class="track-title" id="trackTitle">No active track</div>
+      <div class="track-sub" id="trackSub">Waiting for audio above threshold</div>
+    </div>
+
+    <a class="back-link" href="/">Open main kiosk display</a>
+  </div>
+
+  <script>
+    const SCALE_MAX = 1500.0;
+
+    async function pollMeter() {
+      try {
+        const res = await fetch("/api/now-playing", { cache: "no-store" });
+        const d = await res.json();
+        const rms = Number(d.rms || 0);
+        const thresh = Number(d.threshold || 150);
+        const above = rms >= thresh;
+
+        document.getElementById("rmsVal").textContent = rms.toFixed(1);
+        const pct = Math.min(100, Math.max(0, (rms / SCALE_MAX) * 100));
+        const bar = document.getElementById("rmsBar");
+        bar.style.width = pct + "%";
+        bar.className = above ? "bar-fill" : "bar-fill below";
+
+        const threshPct = Math.min(98, Math.max(2, (thresh / SCALE_MAX) * 100));
+        document.getElementById("threshMarker").style.left = threshPct + "%";
+        document.getElementById("threshLabel").textContent = "Threshold: " + thresh.toFixed(1);
+        document.getElementById("gateState").textContent = above ? "Above threshold (active)" : "Below threshold (idle)";
+
+        document.getElementById("denonStatus").textContent = d.cd_active ? "CD / Active" : "Standby / Other";
+        if (d.updated_at) {
+          document.getElementById("updatedAt").textContent = new Date(d.updated_at * 1000).toLocaleTimeString();
+        }
+
+        if (d.playing && d.title) {
+          document.getElementById("trackTitle").textContent = d.title;
+          document.getElementById("trackSub").textContent = d.artist + (d.album ? " — " + d.album : "");
+        } else {
+          document.getElementById("trackTitle").textContent = "No active track";
+          document.getElementById("trackSub").textContent = "Waiting for audio above threshold";
+        }
+      } catch (_) {}
+    }
+
+    pollMeter();
+    setInterval(pollMeter, 1000);
   </script>
 </body>
 </html>
@@ -365,6 +643,10 @@ KIOSK_HTML = """<!doctype html>
 
 async def handle_index(request: web.Request) -> web.Response:
     return web.Response(text=KIOSK_HTML, content_type="text/html")
+
+
+async def handle_meter(request: web.Request) -> web.Response:
+    return web.Response(text=METER_HTML, content_type="text/html")
 
 
 async def handle_now_playing(request: web.Request) -> web.Response:
@@ -391,6 +673,7 @@ def create_app() -> web.Application:
     app = web.Application()
     app["service"] = NowPlayingService()
     app.router.add_get("/", handle_index)
+    app.router.add_get("/meter", handle_meter)
     app.router.add_get("/api/now-playing", handle_now_playing)
     app.on_startup.append(start_background_tasks)
     app.on_cleanup.append(cleanup_background_tasks)
@@ -398,5 +681,5 @@ def create_app() -> web.Application:
 
 
 if __name__ == "__main__":
-    print(f"Starting Vinyl Now Playing on http://127.0.0.1:{PORT} (device={ALSA_DEVICE}, rms>={SILENCE_RMS_THRESHOLD})")
+    print(f"Starting Vinyl Now Playing on http://{HOST}:{PORT} (device={ALSA_DEVICE}, rms>={SILENCE_RMS_THRESHOLD})")
     web.run_app(create_app(), host=HOST, port=PORT, print=None)
