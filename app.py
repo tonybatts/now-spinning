@@ -221,6 +221,7 @@ class NowPlayingService:
         self._ring_buffer: Deque[bytes] = deque(maxlen=max_chunks)
         self._arecord_proc: Optional[asyncio.subprocess.Process] = None
         self._stderr_drain_task: Optional[asyncio.Task] = None
+        self._recognize_task: Optional[asyncio.Task] = None
         self._background_tasks: Set[asyncio.Task] = set()
         self._lyrics_cache: Dict[Tuple[str, str], List[str]] = {}
 
@@ -356,11 +357,19 @@ class NowPlayingService:
 
     async def close(self) -> None:
         """Cancel background tasks, stop audio capture, and close any Shazam HTTP session."""
-        tasks = list(self._background_tasks)
+        tasks: List[asyncio.Task] = []
+        if self._recognize_task is not None and not self._recognize_task.done():
+            tasks.append(self._recognize_task)
+        for task in self._background_tasks:
+            if not task.done():
+                tasks.append(task)
+
         for task in tasks:
             task.cancel()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
+
+        self._recognize_task = None
         self._background_tasks.clear()
 
         await self._stop_arecord()
@@ -379,8 +388,10 @@ class NowPlayingService:
         self, wav_bytes: bytes, rms_snapshot: float, had_gap: bool
     ) -> None:
         """Run Shazam recognition on a WAV snapshot and update track/lyrics state."""
+        started_at = time.monotonic()
         try:
             raw = await self.shazam.recognize(wav_bytes)
+            elapsed_s = time.monotonic() - started_at
             if not self.state["playing"]:
                 return
 
@@ -399,7 +410,7 @@ class NowPlayingService:
                     print(
                         f"[now-playing] {parsed['artist']} — {parsed['title']}"
                         + (f" ({parsed['album']})" if parsed["album"] else "")
-                        + f" [RMS {rms_snapshot:.1f}]"
+                        + f" [RMS {rms_snapshot:.1f}, {elapsed_s:.1f}s]"
                     )
                     if track_key not in self._lyrics_cache:
                         self._spawn_task(
@@ -416,20 +427,25 @@ class NowPlayingService:
                 if had_gap and self._has_match:
                     self._clear_track_metadata()
                 self.state["updated_at"] = int(time.time())
-                print(f"[unmatched] RMS {rms_snapshot:.1f} — no Shazam match yet")
+                print(
+                    f"[unmatched] RMS {rms_snapshot:.1f} ({elapsed_s:.1f}s) — no Shazam match yet"
+                )
         except asyncio.CancelledError:
             raise
         except Exception as exc:
+            elapsed_s = time.monotonic() - started_at
             msg = str(exc)
             if "429" in msg:
                 self._backoff_until = time.monotonic() + 45.0
-                print("[shazam] HTTP 429 rate limit — backing off 45s")
+                print(f"[shazam] HTTP 429 rate limit ({elapsed_s:.1f}s) — backing off 45s")
             else:
-                print(f"[error] Shazam lookup failed: {exc}")
+                print(f"[error] Shazam lookup failed after {elapsed_s:.1f}s: {exc}")
+        finally:
+            self._last_recognition_at = time.monotonic()
 
     def _trigger_recognition(self, now: float, rms: float) -> None:
         """Queue a recognition task from the current ring buffer if no lookup is active."""
-        if any(not t.done() for t in self._background_tasks):
+        if self._recognize_task is not None and not self._recognize_task.done():
             return
         if len(self._ring_buffer) < max(2, self._ring_buffer.maxlen // 2):
             return
@@ -437,9 +453,16 @@ class NowPlayingService:
         pcm_snapshot = b"".join(self._ring_buffer)
         wav_bytes = pcm_to_wav_bytes(pcm_snapshot)
         had_gap = self._had_track_gap
-        self._last_recognition_at = now
         self._had_track_gap = False
-        self._spawn_task(self._recognize_from_buffer(wav_bytes, rms, had_gap))
+        task = asyncio.create_task(
+            self._recognize_from_buffer(wav_bytes, rms, had_gap)
+        )
+        self._recognize_task = task
+        task.add_done_callback(
+            lambda t: setattr(self, "_recognize_task", None)
+            if self._recognize_task is t
+            else None
+        )
 
     async def recognition_loop(self) -> None:
         """Continuously read PCM chunks, evaluate RMS gating, and schedule lookups."""
