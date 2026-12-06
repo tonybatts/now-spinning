@@ -1,28 +1,32 @@
+from array import array
 import asyncio
 from collections import deque
 import io
 import math
 import os
-import re
-import struct
-import time
-from typing import Any, Deque, Dict, List, Optional, Tuple
-import wave
 from pathlib import Path
+import re
+import time
+from typing import Any, Deque, Dict, List, Optional, Set, Tuple
+import wave
 
 from aiohttp import ClientSession, ClientTimeout, web
 from shazamio import Shazam
 
+# ALSA capture configuration (16 kHz mono S16_LE works well for speech/music fingerprinting
+# while keeping per-chunk CPU cost low on ARMv7).
 ALSA_DEVICE = os.getenv("VINYL_ALSA_DEVICE", "plughw:2,0")
 SAMPLE_RATE = int(os.getenv("VINYL_SAMPLE_RATE", "16000"))
 CHANNELS = int(os.getenv("VINYL_CHANNELS", "1"))
 CHUNK_MS = int(os.getenv("VINYL_CHUNK_MS", "250"))
 
+# Turntable playback gating thresholds and hold timers.
 CLIP_SECONDS = float(os.getenv("VINYL_CLIP_SECONDS", "6.0"))
 RMS_THRESHOLD = float(os.getenv("VINYL_RMS_THRESHOLD", "150.0"))
 START_HOLD_SECONDS = float(os.getenv("VINYL_START_HOLD_SECONDS", "0.5"))
 IDLE_HOLD_SECONDS = float(os.getenv("VINYL_IDLE_HOLD_SECONDS", "15.0"))
 
+# Recognition cadence and inter-track dip detection.
 RETRY_UNMATCHED_SECONDS = float(os.getenv("VINYL_RETRY_UNMATCHED_SECONDS", "4.0"))
 RESCAN_MATCHED_SECONDS = float(os.getenv("VINYL_RESCAN_MATCHED_SECONDS", "10.0"))
 TRACK_GAP_DIP_SECONDS = float(os.getenv("VINYL_TRACK_GAP_DIP_SECONDS", "1.2"))
@@ -35,21 +39,55 @@ LRCLIB_USER_AGENT = os.getenv(
 HOST = os.getenv("VINYL_HOST", "0.0.0.0")
 PORT = int(os.getenv("VINYL_PORT", "8080"))
 
+BASE_DIR = Path(__file__).resolve().parent
+TEMPLATES_DIR = BASE_DIR / "templates"
+STATIC_DIR = BASE_DIR / "static"
+
+# Matches LRC timestamp prefixes like "[01:23.45] Lyric text".
 LRC_TAG_RE = re.compile(r"^\[(\d{2}):(\d{2}(?:\.\d{1,3})?)\]\s*(.*)$")
 
 
-def compute_rms_s16le(pcm_bytes: bytes) -> float:
-    sample_count = len(pcm_bytes) // 2
+def load_template(filename: str, replacements: Optional[Dict[str, str]] = None) -> str:
+    """Load an HTML template from TEMPLATES_DIR and apply optional string replacements."""
+    html = (TEMPLATES_DIR / filename).read_text(encoding="utf-8")
+    if replacements:
+        for placeholder, value in replacements.items():
+            html = html.replace(placeholder, value)
+    return html
+
+
+def analyze_pcm_s16le(pcm_bytes: bytes) -> Tuple[float, int, bool]:
+    """Compute (rms, peak_sample, clipped) for 16-bit signed little-endian PCM."""
+    usable_bytes = len(pcm_bytes) - (len(pcm_bytes) % 2)
+    sample_count = usable_bytes // 2
     if sample_count == 0:
-        return 0.0
-    samples = struct.unpack(f"<{sample_count}h", pcm_bytes[: sample_count * 2])
-    mean_square = sum(s * s for s in samples) / sample_count
-    return math.sqrt(mean_square)
+        return 0.0, 0, False
+
+    # Use array('h') instead of dynamic struct.unpack format strings on every 250ms chunk.
+    samples = array("h")
+    samples.frombytes(pcm_bytes[:usable_bytes])
+    if samples.itemsize != 2:
+        return 0.0, 0, False
+
+    sum_squares = 0
+    peak_amplitude = 0
+    is_clipped = False
+    for sample in samples:
+        sum_squares += sample * sample
+        abs_sample = -sample if sample < 0 else sample
+        if abs_sample > peak_amplitude:
+            peak_amplitude = abs_sample
+        if sample <= -32768 or sample >= 32767:
+            is_clipped = True
+
+    rms = math.sqrt(sum_squares / sample_count)
+    return rms, peak_amplitude, is_clipped
 
 
 def pcm_to_wav_bytes(
     pcm_bytes: bytes, sample_rate: int = SAMPLE_RATE, channels: int = CHANNELS
 ) -> bytes:
+    """Wrap raw S16_LE PCM bytes in an in-memory WAV container for Shazam recognition."""
     buf = io.BytesIO()
     with wave.open(buf, "wb") as wf:
         wf.setnchannels(channels)
@@ -60,6 +98,7 @@ def pcm_to_wav_bytes(
 
 
 def parse_shazam_result(result: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Extract normalized track metadata from a Shazam response payload."""
     track = result.get("track")
     if not track:
         return None
@@ -91,6 +130,7 @@ def parse_shazam_result(result: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 
 def extract_lyrics_lines(payload: Dict[str, Any]) -> List[str]:
+    """Extract clean lyric lines from LRCLIB synced or plain lyrics fields."""
     synced = payload.get("syncedLyrics")
     if isinstance(synced, str) and synced.strip():
         lines: List[str] = []
@@ -116,6 +156,7 @@ def extract_lyrics_lines(payload: Dict[str, Any]) -> List[str]:
 
 
 async def fetch_lyrics_lines(title: str, artist: str, album: str = "") -> List[str]:
+    """Fetch lyrics from LRCLIB via exact lookup first, falling back to search."""
     if not title or not artist:
         return []
 
@@ -157,6 +198,8 @@ async def fetch_lyrics_lines(title: str, artist: str, album: str = "") -> List[s
 
 
 class NowPlayingService:
+    """Manages ALSA audio capture, RMS gating, Shazam recognition, and lyrics lookups."""
+
     def __init__(self) -> None:
         self.shazam = Shazam()
         self.state: Dict[str, Any] = {
@@ -168,54 +211,96 @@ class NowPlayingService:
             "cover_url": "",
             "lyrics": [],
             "rms": 0.0,
+            "peak": 0,
+            "clipped": False,
             "threshold": RMS_THRESHOLD,
             "updated_at": int(time.time()),
         }
+
         max_chunks = max(1, int(math.ceil((CLIP_SECONDS * 1000.0) / CHUNK_MS)))
         self._ring_buffer: Deque[bytes] = deque(maxlen=max_chunks)
-        self._proc: Optional[asyncio.subprocess.Process] = None
-        self._recognize_task: Optional[asyncio.Task] = None
-        self._lyrics_task: Optional[asyncio.Task] = None
+        self._arecord_proc: Optional[asyncio.subprocess.Process] = None
+        self._stderr_drain_task: Optional[asyncio.Task] = None
+        self._background_tasks: Set[asyncio.Task] = set()
         self._lyrics_cache: Dict[Tuple[str, str], List[str]] = {}
 
-        self._above_since: Optional[float] = None
-        self._below_since: Optional[float] = None
-        self._last_lookup_at: float = 0.0
+        # Hold timers avoid false starts on brief clicks and avoid dropping to idle
+        # during quiet passages or short inter-track pauses.
+        self._above_threshold_since: Optional[float] = None
+        self._below_threshold_since: Optional[float] = None
+        self._last_recognition_at: float = 0.0
         self._backoff_until: float = 0.0
         self._has_match: bool = False
-        self._saw_track_gap: bool = False
-        self._last_key: Optional[Tuple[str, str]] = None
+        self._had_track_gap: bool = False
+        self._last_track_key: Optional[Tuple[str, str]] = None
 
-    def _set_idle(self, rms: float, reason: str) -> None:
-        if self.state["playing"]:
-            print(f"[idle] {reason} (RMS {rms:.1f}) -> clearing state")
-        self.state["playing"] = False
-        self.state["gate_state"] = "below_threshold"
+    def _spawn_task(self, coro: Any) -> asyncio.Task:
+        """Schedule a background task and track it so shutdown can cancel cleanly."""
+        task = asyncio.create_task(coro)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+        return task
+
+    def snapshot_state(self) -> Dict[str, Any]:
+        """Return a shallow copy of state with a copied lyrics list for safe JSON output."""
+        snapshot = dict(self.state)
+        snapshot["lyrics"] = list(self.state.get("lyrics") or [])
+        return snapshot
+
+    def _clear_track_metadata(self) -> None:
+        """Reset matched track fields without changing the playback gate state."""
         self.state["title"] = ""
         self.state["artist"] = ""
         self.state["album"] = ""
         self.state["cover_url"] = ""
         self.state["lyrics"] = []
+        self._has_match = False
+        self._last_track_key = None
+
+    def _set_idle(self, rms: float, reason: str) -> None:
+        """Transition playback back to idle and clear active track metadata."""
+        if self.state["playing"]:
+            print(f"[idle] {reason} (RMS {rms:.1f}) -> clearing state")
+        self.state["playing"] = False
+        self.state["gate_state"] = "below_threshold"
+        self._clear_track_metadata()
         self.state["rms"] = round(rms, 1)
+        self.state["peak"] = 0
+        self.state["clipped"] = False
         self.state["threshold"] = RMS_THRESHOLD
         self.state["updated_at"] = int(time.time())
-        self._has_match = False
-        self._saw_track_gap = False
-        self._last_key = None
-        self._last_lookup_at = 0.0
+        self._had_track_gap = False
+        self._last_recognition_at = 0.0
+
+    async def _drain_stderr(self, stream: asyncio.StreamReader) -> None:
+        """Drain arecord stderr continuously so ALSA messages don't stall pipe buffers."""
+        try:
+            while True:
+                line = await stream.readline()
+                if not line:
+                    break
+                text = line.decode("utf-8", errors="replace").strip()
+                if text:
+                    print(f"[arecord] {text}")
+        except asyncio.CancelledError:
+            pass
+        except Exception:
+            pass
 
     async def _load_lyrics_for_track(
-        self, key: Tuple[str, str], title: str, artist: str, album: str
+        self, track_key: Tuple[str, str], title: str, artist: str, album: str
     ) -> None:
-        if key in self._lyrics_cache:
-            if self._last_key == key and self.state["playing"]:
-                self.state["lyrics"] = self._lyrics_cache[key]
+        """Populate state['lyrics'] from cache or LRCLIB if the track is still active."""
+        if track_key in self._lyrics_cache:
+            if self._last_track_key == track_key and self.state["playing"]:
+                self.state["lyrics"] = list(self._lyrics_cache[track_key])
+                self.state["updated_at"] = int(time.time())
             return
 
         lines = await fetch_lyrics_lines(title, artist, album)
-        self._lyrics_cache[key] = lines
-        if self._last_key == key and self.state["playing"]:
-            self.state["lyrics"] = lines
+        self._lyrics_cache[track_key] = lines
+        if self._last_track_key == track_key and self.state["playing"]:
+            self.state["lyrics"] = list(lines)
             self.state["updated_at"] = int(time.time())
             if lines:
                 print(f"[lyrics] loaded {len(lines)} lines for {artist} — {title}")
@@ -223,6 +308,7 @@ class NowPlayingService:
                 print(f"[lyrics] no lyrics found for {artist} — {title}")
 
     async def _start_arecord(self) -> asyncio.StreamReader:
+        """Launch the arecord subprocess and return its raw PCM stdout stream."""
         cmd = [
             "arecord",
             "-q",
@@ -237,24 +323,62 @@ class NowPlayingService:
             "-t",
             "raw",
         ]
-        self._proc = await asyncio.create_subprocess_exec(
+        self._arecord_proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
-        assert self._proc.stdout is not None
-        return self._proc.stdout
+        assert self._arecord_proc.stdout is not None
+        if self._arecord_proc.stderr is not None:
+            self._stderr_drain_task = asyncio.create_task(
+                self._drain_stderr(self._arecord_proc.stderr)
+            )
+        return self._arecord_proc.stdout
 
     async def _stop_arecord(self) -> None:
-        if self._proc and self._proc.returncode is None:
-            self._proc.terminate()
+        """Stop arecord gracefully, falling back to SIGKILL if it does not exit promptly."""
+        if self._stderr_drain_task and not self._stderr_drain_task.done():
+            self._stderr_drain_task.cancel()
             try:
-                await asyncio.wait_for(self._proc.wait(), timeout=2.0)
-            except asyncio.TimeoutError:
-                self._proc.kill()
-        self._proc = None
+                await self._stderr_drain_task
+            except asyncio.CancelledError:
+                pass
+        self._stderr_drain_task = None
 
-    async def _recognize_from_buffer(self, wav_bytes: bytes, rms_snapshot: float) -> None:
+        if self._arecord_proc and self._arecord_proc.returncode is None:
+            self._arecord_proc.terminate()
+            try:
+                await asyncio.wait_for(self._arecord_proc.wait(), timeout=2.0)
+            except asyncio.TimeoutError:
+                self._arecord_proc.kill()
+                await self._arecord_proc.wait()
+        self._arecord_proc = None
+
+    async def close(self) -> None:
+        """Cancel background tasks, stop audio capture, and close any Shazam HTTP session."""
+        tasks = list(self._background_tasks)
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+        self._background_tasks.clear()
+
+        await self._stop_arecord()
+
+        for attr in ("session", "_session", "client", "_client", "http_client", "_http_client"):
+            client_obj = getattr(self.shazam, attr, None)
+            if client_obj is not None and hasattr(client_obj, "close") and callable(client_obj.close):
+                try:
+                    maybe_coro = client_obj.close()
+                    if asyncio.iscoroutine(maybe_coro):
+                        await maybe_coro
+                except Exception:
+                    pass
+
+    async def _recognize_from_buffer(
+        self, wav_bytes: bytes, rms_snapshot: float, had_gap: bool
+    ) -> None:
+        """Run Shazam recognition on a WAV snapshot and update track/lyrics state."""
         try:
             raw = await self.shazam.recognize(wav_bytes)
             if not self.state["playing"]:
@@ -265,11 +389,10 @@ class NowPlayingService:
                 parsed["rms"] = round(rms_snapshot, 1)
                 parsed["threshold"] = RMS_THRESHOLD
                 parsed["gate_state"] = "active"
-                key = (parsed["title"], parsed["artist"])
-                track_changed = key != self._last_key
-                self._last_key = key
-                if track_changed:
-                    parsed["lyrics"] = self._lyrics_cache.get(key, [])
+                track_key = (parsed["title"], parsed["artist"])
+                track_changed = track_key != self._last_track_key
+                self._last_track_key = track_key
+                parsed["lyrics"] = list(self._lyrics_cache.get(track_key, []))
                 self.state.update(parsed)
                 self._has_match = True
                 if track_changed:
@@ -278,20 +401,24 @@ class NowPlayingService:
                         + (f" ({parsed['album']})" if parsed["album"] else "")
                         + f" [RMS {rms_snapshot:.1f}]"
                     )
-                    if key not in self._lyrics_cache and (
-                        self._lyrics_task is None or self._lyrics_task.done()
-                    ):
-                        self._lyrics_task = asyncio.create_task(
+                    if track_key not in self._lyrics_cache:
+                        self._spawn_task(
                             self._load_lyrics_for_track(
-                                key,
+                                track_key,
                                 parsed["title"],
                                 parsed["artist"],
                                 parsed["album"],
                             )
                         )
             else:
+                # Clear stale metadata if a track gap preceded an unmatched scan so a new
+                # side or song does not linger on the previous record's title.
+                if had_gap and self._has_match:
+                    self._clear_track_metadata()
                 self.state["updated_at"] = int(time.time())
                 print(f"[unmatched] RMS {rms_snapshot:.1f} — no Shazam match yet")
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
             msg = str(exc)
             if "429" in msg:
@@ -301,20 +428,21 @@ class NowPlayingService:
                 print(f"[error] Shazam lookup failed: {exc}")
 
     def _trigger_recognition(self, now: float, rms: float) -> None:
-        if self._recognize_task and not self._recognize_task.done():
+        """Queue a recognition task from the current ring buffer if no lookup is active."""
+        if any(not t.done() for t in self._background_tasks):
             return
         if len(self._ring_buffer) < max(2, self._ring_buffer.maxlen // 2):
             return
 
         pcm_snapshot = b"".join(self._ring_buffer)
         wav_bytes = pcm_to_wav_bytes(pcm_snapshot)
-        self._last_lookup_at = now
-        self._saw_track_gap = False
-        self._recognize_task = asyncio.create_task(
-            self._recognize_from_buffer(wav_bytes, rms)
-        )
+        had_gap = self._had_track_gap
+        self._last_recognition_at = now
+        self._had_track_gap = False
+        self._spawn_task(self._recognize_from_buffer(wav_bytes, rms, had_gap))
 
     async def recognition_loop(self) -> None:
+        """Continuously read PCM chunks, evaluate RMS gating, and schedule lookups."""
         bytes_per_frame = 2 * CHANNELS
         chunk_frames = max(1, int(SAMPLE_RATE * (CHUNK_MS / 1000.0)))
         chunk_bytes = chunk_frames * bytes_per_frame
@@ -332,17 +460,19 @@ class NowPlayingService:
                     chunk = await stdout.readexactly(chunk_bytes)
                     self._ring_buffer.append(chunk)
                     now = time.monotonic()
-                    rms = compute_rms_s16le(chunk)
+                    rms, peak, clipped = analyze_pcm_s16le(chunk)
                     self.state["rms"] = round(rms, 1)
+                    self.state["peak"] = peak
+                    self.state["clipped"] = clipped
                     self.state["threshold"] = RMS_THRESHOLD
 
                     if rms >= RMS_THRESHOLD:
-                        if self._above_since is None:
-                            self._above_since = now
-                        self._below_since = None
+                        if self._above_threshold_since is None:
+                            self._above_threshold_since = now
+                        self._below_threshold_since = None
 
                         if not self.state["playing"]:
-                            held_for = now - self._above_since
+                            held_for = now - self._above_threshold_since
                             if held_for >= START_HOLD_SECONDS:
                                 self.state["playing"] = True
                                 self.state["gate_state"] = "active"
@@ -357,31 +487,31 @@ class NowPlayingService:
                         else:
                             self.state["gate_state"] = "active"
                             if now >= self._backoff_until:
-                                elapsed = now - self._last_lookup_at
+                                elapsed = now - self._last_recognition_at
                                 interval = (
                                     RESCAN_MATCHED_SECONDS
                                     if self._has_match
                                     else RETRY_UNMATCHED_SECONDS
                                 )
                                 if (
-                                    self._last_lookup_at == 0.0
+                                    self._last_recognition_at == 0.0
                                     or elapsed >= interval
                                     or (
-                                        self._saw_track_gap
+                                        self._had_track_gap
                                         and elapsed >= TRACK_GAP_MIN_SPACING
                                     )
                                 ):
                                     self._trigger_recognition(now, rms)
                     else:
-                        if self._below_since is None:
-                            self._below_since = now
-                        self._above_since = None
+                        if self._below_threshold_since is None:
+                            self._below_threshold_since = now
+                        self._above_threshold_since = None
 
                         if self.state["playing"]:
-                            elapsed_below = now - self._below_since
+                            elapsed_below = now - self._below_threshold_since
                             self.state["gate_state"] = "idle_hold"
                             if elapsed_below >= TRACK_GAP_DIP_SECONDS:
-                                self._saw_track_gap = True
+                                self._had_track_gap = True
                             if elapsed_below >= IDLE_HOLD_SECONDS:
                                 self._set_idle(
                                     rms, f"RMS < {RMS_THRESHOLD} for {elapsed_below:.1f}s"
@@ -402,365 +532,17 @@ class NowPlayingService:
             await asyncio.sleep(1.5)
 
 
-KIOSK_HTML = """<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Vinyl Now Playing</title>
-  <style>
-    :root {
-      --bg-base: #0b0c0e;
-      --bg-glow: rgba(99, 102, 241, 0.22);
-      --accent: #a5b4fc;
-      --border-tint: rgba(255, 255, 255, 0.12);
-    }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
-    body {
-      background:
-        radial-gradient(circle at 22% 50%, var(--bg-glow), transparent 58%),
-        var(--bg-base);
-      color: #f3f4f6;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      min-height: 100dvh;
-      overscroll-behavior: none;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      overflow-x: hidden;
-      padding: 24px;
-      transition: background 1.2s ease;
-    }
-    .card {
-      display: flex;
-      align-items: center;
-      gap: 48px;
-      max-width: 1100px;
-      width: 100%;
-      padding: 40px;
-      border-radius: 24px;
-      background: rgba(17, 19, 24, 0.68);
-      border: 1px solid var(--border-tint);
-      backdrop-filter: blur(12px);
-      transition: border-color 1.2s ease;
-    }
-    .art {
-      width: 340px;
-      height: 340px;
-      border-radius: 16px;
-      background: #17191e;
-      object-fit: cover;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
-      flex-shrink: 0;
-    }
-    .art-placeholder {
-      width: 340px;
-      height: 340px;
-      border-radius: 16px;
-      background: #17191e;
-      border: 1px solid #262a33;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      color: #6b7280;
-      font-size: 1.1rem;
-      letter-spacing: 0.08em;
-      text-transform: uppercase;
-      flex-shrink: 0;
-    }
-    .meta {
-      min-width: 0;
-    }
-    .label {
-      font-size: 0.9rem;
-      letter-spacing: 0.16em;
-      text-transform: uppercase;
-      color: var(--accent);
-      margin-bottom: 12px;
-      transition: color 1.2s ease;
-    }
-    .title {
-      font-size: 3rem;
-      font-weight: 700;
-      line-height: 1.15;
-      margin-bottom: 14px;
-      word-wrap: break-word;
-    }
-    .artist {
-      font-size: 1.8rem;
-      color: #e5e7eb;
-      margin-bottom: 10px;
-      word-wrap: break-word;
-    }
-    .album {
-      font-size: 1.25rem;
-      color: #9ca3af;
-      word-wrap: break-word;
-    }
-    .idle {
-      text-align: center;
-      color: #6b7280;
-      padding: 16px;
-    }
-    .idle h1 {
-      font-size: 2.2rem;
-      font-weight: 500;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-      margin-bottom: 10px;
-    }
-    .idle p {
-      font-size: 1.1rem;
-      color: #4b5563;
-    }
-
-    @media (max-width: 768px) {
-      body {
-        padding: 16px;
-      }
-      .card {
-        flex-direction: column;
-        text-align: center;
-        gap: 24px;
-        padding: 24px 20px;
-        border-radius: 20px;
-      }
-      .art,
-      .art-placeholder {
-        width: min(64vw, 240px);
-        height: min(64vw, 240px);
-        border-radius: 14px;
-      }
-      .label {
-        font-size: 0.78rem;
-        letter-spacing: 0.14em;
-        margin-bottom: 8px;
-      }
-      .title {
-        font-size: 1.75rem;
-        margin-bottom: 8px;
-      }
-      .artist {
-        font-size: 1.15rem;
-        margin-bottom: 6px;
-      }
-      .album {
-        font-size: 0.95rem;
-      }
-      .idle h1 {
-        font-size: 1.5rem;
-      }
-      .idle p {
-        font-size: 0.95rem;
-      }
-    }
-  </style>
-</head>
-<body>
-  <div id="app" class="idle">
-    <h1>Turntable Idle</h1>
-    <p>Waiting for vinyl playback...</p>
-  </div>
-  <script>
-    let currentCoverUrl = "";
-
-    function resetTheme() {
-      const root = document.documentElement;
-      root.style.setProperty("--bg-glow", "rgba(99, 102, 241, 0.22)");
-      root.style.setProperty("--accent", "#a5b4fc");
-      root.style.setProperty("--border-tint", "rgba(255, 255, 255, 0.12)");
-    }
-
-    function applyPaletteFromImage(url) {
-      if (!url) {
-        currentCoverUrl = "";
-        resetTheme();
-        return;
-      }
-      if (url === currentCoverUrl) return;
-      currentCoverUrl = url;
-
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      img.onload = () => {
-        try {
-          const canvas = document.createElement("canvas");
-          const size = 48;
-          canvas.width = size;
-          canvas.height = size;
-          const ctx = canvas.getContext("2d");
-          ctx.drawImage(img, 0, 0, size, size);
-          const data = ctx.getImageData(0, 0, size, size).data;
-
-          let rSum = 0, gSum = 0, bSum = 0, count = 0;
-          let best = { r: 165, g: 180, b: 252, score: -1 };
-
-          for (let i = 0; i < data.length; i += 4) {
-            const r = data[i], g = data[i + 1], b = data[i + 2], a = data[i + 3];
-            if (a < 128) continue;
-            rSum += r; gSum += g; bSum += b; count++;
-
-            const maxC = Math.max(r, g, b);
-            const minC = Math.min(r, g, b);
-            const sat = maxC === 0 ? 0 : (maxC - minC) / maxC;
-            const lum = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
-            const score = sat * (lum > 0.18 && lum < 0.92 ? 1.2 : 0.4);
-            if (score > best.score) {
-              best = { r, g, b, score };
-            }
-          }
-
-          if (count > 0) {
-            const avgR = Math.round(rSum / count);
-            const avgG = Math.round(gSum / count);
-            const avgB = Math.round(bSum / count);
-            const root = document.documentElement;
-            root.style.setProperty("--bg-glow", `rgba(${avgR}, ${avgG}, ${avgB}, 0.36)`);
-            root.style.setProperty("--accent", `rgb(${best.r}, ${best.g}, ${best.b})`);
-            root.style.setProperty("--border-tint", `rgba(${best.r}, ${best.g}, ${best.b}, 0.32)`);
-          }
-        } catch (_) {
-          resetTheme();
-        }
-      };
-      img.onerror = () => resetTheme();
-      img.src = url;
-    }
-
-    async function refresh() {
-      try {
-        const res = await fetch("/api/now-playing", { cache: "no-store" });
-        const data = await res.json();
-        const app = document.getElementById("app");
-        if (!data.playing) {
-          app.className = "idle";
-          app.innerHTML = '<h1>Turntable Idle</h1><p>Waiting for vinyl playback...</p>';
-          applyPaletteFromImage("");
-          return;
-        }
-        app.className = "card";
-        const artHtml = data.cover_url
-          ? `<img class="art" src="${escapeHtml(data.cover_url)}" alt="Cover Art" />`
-          : `<div class="art-placeholder">Vinyl</div>`;
-        const albumHtml = data.album ? `<div class="album">${escapeHtml(data.album)}</div>` : "";
-        app.innerHTML = `
-          ${artHtml}
-          <div class="meta">
-            <div class="label">Now Playing</div>
-            <div class="title">${escapeHtml(data.title)}</div>
-            <div class="artist">${escapeHtml(data.artist)}</div>
-            ${albumHtml}
-          </div>
-        `;
-        applyPaletteFromImage(data.cover_url || "");
-      } catch (_) {}
-    }
-
-    function escapeHtml(str) {
-      return String(str || "")
-        .replace(/&/g, '\x26amp;')
-        .replace(/</g, '\x26lt;')
-        .replace(/>/g, '\x26gt;')
-        .replace(/"/g, '\x26quot;');
-    }
-
-    refresh();
-    setInterval(refresh, 2500);
-  </script>
-</body>
-</html>
-"""
-
-METER_HTML = """<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <title>Vinyl Level Meter</title>
-  <link rel="stylesheet" href="/static/meter.css" />
-</head>
-<body>
-  <div class="wrap">
-    <div class="panel meter-panel">
-      <div class="eyebrow">Live Input RMS</div>
-      <div class="rms-readout" id="rmsVal">0.0</div>
-      <div class="bar-track">
-        <div class="bar-fill below" id="rmsBar"></div>
-        <div class="thresh-line" id="threshMarker" title="Silence Threshold"></div>
-      </div>
-      <div class="meta-row">
-        <span id="gateState">Below threshold</span>
-        <span id="threshLabel">Threshold: 150.0</span>
-      </div>
-    </div>
-
-    <div class="status-grid">
-      <div class="panel">
-        <div class="kv-label">Audio Gate State</div>
-        <div class="kv-val" id="audioGateTile">--</div>
-        <div class="kv-sub" id="audioGateSub">Checking signal...</div>
-      </div>
-      <div class="panel">
-        <div class="kv-label">Threshold Delta</div>
-        <div class="kv-val" id="deltaVal">--</div>
-        <div class="kv-sub" id="deltaSub">vs. silence floor</div>
-      </div>
-    </div>
-
-    <div class="status-grid">
-      <div class="panel">
-        <div class="kv-label">Playback Gate</div>
-        <div class="kv-val" id="playbackStatus">Idle</div>
-      </div>
-      <div class="panel">
-        <div class="kv-label">Last Update</div>
-        <div class="kv-val" id="updatedAt">--:--:--</div>
-      </div>
-    </div>
-
-    <div class="panel match-panel">
-      <div class="match-top">
-        <div class="eyebrow" style="margin-bottom: 0;">Current Match</div>
-        <div class="seg-toggle" role="group" aria-label="Bottom card mode">
-          <button id="btnArtMode" class="seg-btn active" type="button">Art</button>
-          <button id="btnLyricsMode" class="seg-btn" type="button">Lyrics</button>
-        </div>
-      </div>
-
-      <div id="matchArtView" class="match-art-row idle">
-        <img id="meterArt" class="meter-art" alt="Cover Art" />
-        <div id="meterArtPlaceholder" class="meter-art-placeholder">Vinyl</div>
-        <div class="match-meta">
-          <div class="track-title" id="trackTitle">No active track</div>
-          <div class="track-sub" id="trackSub">Waiting for audio above threshold</div>
-        </div>
-      </div>
-
-      <div id="matchLyricsView" class="meter-lyrics-box"></div>
-    </div>
-
-    <a class="back-link" href="/">Open main kiosk display</a>
-  </div>
-
-  <script src="/static/meter.js" defer></script>
-</body>
-</html>
-"""
-
-
 async def handle_index(request: web.Request) -> web.Response:
-    return web.Response(text=KIOSK_HTML, content_type="text/html")
+    return web.Response(text=request.app["kiosk_html"], content_type="text/html")
 
 
 async def handle_meter(request: web.Request) -> web.Response:
-    return web.Response(text=METER_HTML, content_type="text/html")
+    return web.Response(text=request.app["meter_html"], content_type="text/html")
 
 
 async def handle_now_playing(request: web.Request) -> web.Response:
     service: NowPlayingService = request.app["service"]
-    return web.json_response(service.state)
+    return web.json_response(service.snapshot_state())
 
 
 async def start_background_tasks(app: web.Application) -> None:
@@ -776,17 +558,21 @@ async def cleanup_background_tasks(app: web.Application) -> None:
             await task
         except asyncio.CancelledError:
             pass
-    await app["service"]._stop_arecord()
+    await app["service"].close()
 
 
 def create_app() -> web.Application:
     app = web.Application()
     app["service"] = NowPlayingService()
+    app["kiosk_html"] = load_template("kiosk.html")
+    app["meter_html"] = load_template(
+        "meter.html",
+        {"__RMS_THRESHOLD__": f"{RMS_THRESHOLD:.1f}"},
+    )
     app.router.add_get("/", handle_index)
     app.router.add_get("/meter", handle_meter)
     app.router.add_get("/api/now-playing", handle_now_playing)
-    static_dir = Path(__file__).resolve().parent / "static"
-    app.router.add_static("/static/", path=str(static_dir), name="static")
+    app.router.add_static("/static/", path=str(STATIC_DIR), name="static")
     app.on_startup.append(start_background_tasks)
     app.on_cleanup.append(cleanup_background_tasks)
     return app

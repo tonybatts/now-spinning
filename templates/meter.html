@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Vinyl Level Meter</title>
+  <link rel="stylesheet" href="/static/meter.css" />
+</head>
+
+<body>
+  <div class="wrap">
+    <div class="panel meter-panel">
+      <div class="eyebrow">Live Input RMS</div>
+      <div class="rms-readout" id="rmsVal">0.0</div>
+      <div class="bar-track">
+        <div class="bar-fill below" id="rmsBar"></div>
+        <div class="thresh-line" id="threshMarker" title="Silence Threshold"></div>
+      </div>
+      <div class="meta-row">
+        <span id="gateState">Below threshold</span>
+        <span id="threshLabel">Threshold: __RMS_THRESHOLD__</span>
+      </div>
+    </div>
+
+    <div class="status-grid">
+      <div class="panel">
+        <div class="kv-label">Audio Gate State</div>
+        <div class="kv-val" id="audioGateTile">--</div>
+        <div class="kv-sub" id="audioGateSub">Checking signal...</div>
+      </div>
+      <div class="panel">
+        <div class="kv-label">Threshold Delta</div>
+        <div class="kv-val" id="deltaVal">--</div>
+        <div class="kv-sub" id="deltaSub">vs. silence floor</div>
+      </div>
+    </div>
+
+    <div class="status-grid">
+      <div class="panel">
+        <div class="kv-label">Playback Gate</div>
+        <div class="kv-val" id="playbackStatus">Idle</div>
+      </div>
+      <div class="panel">
+        <div class="kv-label">Last Update</div>
+        <div class="kv-val" id="updatedAt">--:--:--</div>
+      </div>
+    </div>
+
+    <div class="panel match-panel">
+      <div class="match-top">
+        <div class="eyebrow" style="margin-bottom: 0;">Current Match</div>
+        <div class="seg-toggle" role="group" aria-label="Bottom card mode">
+          <button id="btnArtMode" class="seg-btn active" type="button">Art</button>
+          <button id="btnLyricsMode" class="seg-btn" type="button">Lyrics</button>
+        </div>
+      </div>
+
+      <div id="matchArtView" class="match-art-row idle">
+        <img id="meterArt" class="meter-art" alt="Cover Art" />
+        <div id="meterArtPlaceholder" class="meter-art-placeholder">Vinyl</div>
+        <div class="match-meta">
+          <div class="track-title" id="trackTitle">No active track</div>
+          <div class="track-sub" id="trackSub">Waiting for audio above threshold</div>
+        </div>
+      </div>
+
+      <div id="matchLyricsView" class="meter-lyrics-box"></div>
+    </div>
+
+    <a class="back-link" href="/">Open main kiosk display</a>
+  </div>
+
+  <script src="/static/meter.js" defer></script>
+</body>
+
+</html>
