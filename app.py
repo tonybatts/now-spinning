@@ -221,7 +221,7 @@ class NowPlayingService:
             else:
                 print(f"[lyrics] no lyrics found for {artist} — {title}")
 
-    async def _start_arecord(self) -> asyncio.subprocess.StreamReader:
+    async def _start_arecord(self) -> asyncio.StreamReader:
         cmd = [
             "arecord",
             "-q",
