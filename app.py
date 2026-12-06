@@ -30,10 +30,10 @@ logging.basicConfig(
 logging.getLogger("shazamio.request").setLevel(logging.WARNING)
 
 shazam_request_logger = logging.getLogger("shazamio.request")
-shazam_request_logger.setLevel(logging.DEBUG)
+shazam_request_logger.setLevel(logging.WARNING)
 
 shazam_logger = logging.getLogger("shazamio")
-shazam_logger.setLevel(logging.DEBUG)
+shazam_logger.setLevel(logging.WARNING)
 
 # ALSA capture configuration (16 kHz mono S16_LE works well for speech/music fingerprinting
 # while keeping per-chunk CPU cost low on ARMv7).
@@ -43,13 +43,13 @@ CHANNELS = int(os.getenv("VINYL_CHANNELS", "1"))
 CHUNK_MS = int(os.getenv("VINYL_CHUNK_MS", "250"))
 
 # Turntable playback gating thresholds and hold timers.
-CLIP_SECONDS = float(os.getenv("VINYL_CLIP_SECONDS", "6.0"))
-RMS_THRESHOLD = float(os.getenv("VINYL_RMS_THRESHOLD", "150.0"))
+CLIP_SECONDS = float(os.getenv("VINYL_CLIP_SECONDS", "4.5"))
+RMS_THRESHOLD = float(os.getenv("VINYL_RMS_THRESHOLD", "500.0"))
 START_HOLD_SECONDS = float(os.getenv("VINYL_START_HOLD_SECONDS", "0.5"))
 IDLE_HOLD_SECONDS = float(os.getenv("VINYL_IDLE_HOLD_SECONDS", "15.0"))
 
 # Recognition cadence and inter-track dip detection.
-RETRY_UNMATCHED_SECONDS = float(os.getenv("VINYL_RETRY_UNMATCHED_SECONDS", "4.0"))
+RETRY_UNMATCHED_SECONDS = float(os.getenv("VINYL_RETRY_UNMATCHED_SECONDS", "8.0"))
 RESCAN_MATCHED_SECONDS = float(os.getenv("VINYL_RESCAN_MATCHED_SECONDS", "15.0"))
 TRACK_GAP_DIP_SECONDS = float(os.getenv("VINYL_TRACK_GAP_DIP_SECONDS", "1.2"))
 TRACK_GAP_MIN_SPACING = float(os.getenv("VINYL_TRACK_GAP_MIN_SPACING", "6.0"))
