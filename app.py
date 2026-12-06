@@ -27,7 +27,7 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 
-logging.getLogger("shazamio.request").setLevel(logging.DEBUG)
+logging.getLogger("shazamio.request").setLevel(logging.WARNING)
 
 shazam_request_logger = logging.getLogger("shazamio.request")
 shazam_request_logger.setLevel(logging.DEBUG)
@@ -50,7 +50,7 @@ IDLE_HOLD_SECONDS = float(os.getenv("VINYL_IDLE_HOLD_SECONDS", "15.0"))
 
 # Recognition cadence and inter-track dip detection.
 RETRY_UNMATCHED_SECONDS = float(os.getenv("VINYL_RETRY_UNMATCHED_SECONDS", "4.0"))
-RESCAN_MATCHED_SECONDS = float(os.getenv("VINYL_RESCAN_MATCHED_SECONDS", "7.0"))
+RESCAN_MATCHED_SECONDS = float(os.getenv("VINYL_RESCAN_MATCHED_SECONDS", "15.0"))
 TRACK_GAP_DIP_SECONDS = float(os.getenv("VINYL_TRACK_GAP_DIP_SECONDS", "1.2"))
 TRACK_GAP_MIN_SPACING = float(os.getenv("VINYL_TRACK_GAP_MIN_SPACING", "6.0"))
 RATE_LIMIT_BACKOFF_SECONDS = float(
