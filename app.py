@@ -794,7 +794,7 @@ METER_HTML = """<!doctype html>
       min-height: 0;
       display: flex;
       flex-direction: column;
-      gap: 10px;
+      gap: 12px;
     }
     .match-top {
       display: flex;
@@ -826,27 +826,39 @@ METER_HTML = """<!doctype html>
     }
     .match-art-row {
       display: flex;
-      align-items: center;
-      gap: 14px;
+      flex-direction: column;
+      justify-content: center;
+      align-items: flex-start;
+      gap: 12px;
       min-height: 0;
       flex: 1 1 auto;
     }
+    .match-art-row.idle {
+      flex-direction: row;
+      justify-content: flex-start;
+      align-items: center;
+      gap: 14px;
+    }
     .meter-art,
     .meter-art-placeholder {
-      width: 68px;
-      height: 68px;
       border-radius: 12px;
       flex-shrink: 0;
     }
     .meter-art {
+      width: min(100%, 168px);
+      max-height: 100%;
+      aspect-ratio: 1 / 1;
       object-fit: cover;
       background: #17191e;
       display: none;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
     }
     .meter-art.visible {
       display: block;
     }
     .meter-art-placeholder {
+      width: 68px;
+      height: 68px;
       background: #0b0c0e;
       border: 1px solid #262b36;
       display: flex;
@@ -859,22 +871,38 @@ METER_HTML = """<!doctype html>
     }
     .match-meta {
       min-width: 0;
+      width: 100%;
+      flex: 0 1 auto;
+    }
+    .match-art-row.idle .match-meta {
       flex: 1 1 auto;
     }
     .track-title {
-      font-size: 1.08rem;
+      font-size: 1.22rem;
       font-weight: 700;
-      margin-bottom: 2px;
-      white-space: nowrap;
+      line-height: 1.22;
+      margin-bottom: 3px;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
       overflow: hidden;
-      text-overflow: ellipsis;
     }
     .track-sub {
       color: #9ca3af;
-      font-size: 0.85rem;
-      white-space: nowrap;
+      font-size: 0.9rem;
+      line-height: 1.32;
+      display: -webkit-box;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
       overflow: hidden;
-      text-overflow: ellipsis;
+    }
+    .match-art-row.idle .track-title {
+      font-size: 1.08rem;
+      -webkit-line-clamp: 1;
+    }
+    .match-art-row.idle .track-sub {
+      font-size: 0.85rem;
+      -webkit-line-clamp: 1;
     }
     .meter-lyrics-box {
       flex: 1 1 auto;
@@ -956,7 +984,7 @@ METER_HTML = """<!doctype html>
         </div>
       </div>
 
-      <div id="matchArtView" class="match-art-row">
+      <div id="matchArtView" class="match-art-row idle">
         <img id="meterArt" class="meter-art" alt="Cover Art" />
         <div id="meterArtPlaceholder" class="meter-art-placeholder">Vinyl</div>
         <div class="match-meta">
@@ -981,7 +1009,7 @@ METER_HTML = """<!doctype html>
       const isLyrics = bottomMode === "lyrics";
       document.getElementById("btnArtMode").classList.toggle("active", !isLyrics);
       document.getElementById("btnLyricsMode").classList.toggle("active", isLyrics);
-      document.getElementById("matchArtView").style.display = isLyrics ? "none" : "flex";
+      document.getElementById("matchArtView").style.display = isLyrics ? "none" : (document.getElementById("matchArtView").classList.contains("idle") ? "flex" : "flex");
       document.getElementById("matchLyricsView").classList.toggle("visible", isLyrics);
     }
 
@@ -994,10 +1022,14 @@ METER_HTML = """<!doctype html>
     }
 
     function updateMeterArt(coverUrl, playing) {
+      const rowEl = document.getElementById("matchArtView");
       const artEl = document.getElementById("meterArt");
       const placeholderEl = document.getElementById("meterArtPlaceholder");
+      const hasArt = Boolean(playing && coverUrl);
 
-      if (playing && coverUrl) {
+      rowEl.classList.toggle("idle", !hasArt);
+
+      if (hasArt) {
         if (artEl.getAttribute("src") !== coverUrl) {
           artEl.setAttribute("src", coverUrl);
         }
