@@ -1,4 +1,5 @@
 let currentCoverUrl = "";
+let lastRenderKey = "";
 
 function resetTheme() {
   const root = document.documentElement;
@@ -78,11 +79,19 @@ async function refresh() {
     const data = await res.json();
     const app = document.getElementById("app");
     if (!data.playing) {
-      app.className = "idle";
-      app.innerHTML = "<h1>Turntable Idle</h1><p>Waiting for vinyl playback...</p>";
-      applyPaletteFromImage("");
+      if (lastRenderKey !== "idle") {
+        lastRenderKey = "idle";
+        app.className = "idle";
+        app.innerHTML = "<h1>Turntable Idle</h1><p>Waiting for vinyl playback...</p>";
+        applyPaletteFromImage("");
+      }
       return;
     }
+
+    const renderKey = `${data.title || ""}||${data.artist || ""}||${data.album || ""}||${data.cover_url || ""}`;
+    if (renderKey === lastRenderKey) return;
+    lastRenderKey = renderKey;
+
     app.className = "card";
     const artHtml = data.cover_url
       ? `<img class="art" src="${escapeHtml(data.cover_url)}" alt="Cover Art" />`
@@ -110,4 +119,4 @@ function escapeHtml(str) {
 }
 
 refresh();
-setInterval(refresh, 2500);
+setInterval(refresh, 1500);
