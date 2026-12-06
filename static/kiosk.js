@@ -20,6 +20,7 @@ function applyPaletteFromImage(url) {
   const img = new Image();
   img.crossOrigin = "anonymous";
   img.onload = () => {
+    if (img.src !== currentCoverUrl) return;
     try {
       const canvas = document.createElement("canvas");
       const size = 48;
@@ -56,7 +57,7 @@ function applyPaletteFromImage(url) {
         }
       }
 
-      if (count > 0) {
+      if (count > 0 && img.src === currentCoverUrl) {
         const avgR = Math.round(rSum / count);
         const avgG = Math.round(gSum / count);
         const avgB = Math.round(bSum / count);
@@ -66,16 +67,33 @@ function applyPaletteFromImage(url) {
         root.style.setProperty("--border-tint", `rgba(${best.r}, ${best.g}, ${best.b}, 0.32)`);
       }
     } catch (_) {
-      resetTheme();
+      if (img.src === currentCoverUrl) resetTheme();
     }
   };
-  img.onerror = () => resetTheme();
+  img.onerror = () => {
+    if (img.src === currentCoverUrl) resetTheme();
+  };
   img.src = url;
+}
+
+function renderFallbackArt(app) {
+  const artEl = app.querySelector("img.art");
+  if (!artEl) return;
+  const placeholder = document.createElement("div");
+  placeholder.className = "art-placeholder";
+  placeholder.textContent = "Vinyl";
+  artEl.replaceWith(placeholder);
+  currentCoverUrl = "";
+  resetTheme();
 }
 
 async function refresh() {
   try {
     const res = await fetch("/api/now-playing", { cache: "no-store" });
+    if (!res.ok) {
+      console.warn("Now Playing API:", res.status);
+      return;
+    }
     const data = await res.json();
     const app = document.getElementById("app");
     if (!data.playing) {
@@ -106,6 +124,10 @@ async function refresh() {
             ${albumHtml}
           </div>
         `;
+    const artEl = app.querySelector("img.art");
+    if (artEl) {
+      artEl.addEventListener("error", () => renderFallbackArt(app), { once: true });
+    }
     applyPaletteFromImage(data.cover_url || "");
   } catch (_) {}
 }
@@ -118,5 +140,9 @@ function escapeHtml(str) {
     .replace(/"/g, "\x26quot;");
 }
 
-refresh();
-setInterval(refresh, 1500);
+async function refreshLoop() {
+  await refresh();
+  setTimeout(refreshLoop, 1500);
+}
+
+refreshLoop();

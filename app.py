@@ -103,6 +103,7 @@ def parse_shazam_result(result: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if not track:
         return None
 
+    # Shazam payloads expose artist in 'subtitle' and album inside a 'SONG' metadata section.
     title = track.get("title")
     artist = track.get("subtitle")
     if not title and not artist:
@@ -374,6 +375,8 @@ class NowPlayingService:
 
         await self._stop_arecord()
 
+        # shazamio has changed internal HTTP client attribute names across versions,
+        # so probe common attributes and close any async client cleanly on shutdown.
         for attr in ("session", "_session", "client", "_client", "http_client", "_http_client"):
             client_obj = getattr(self.shazam, attr, None)
             if client_obj is not None and hasattr(client_obj, "close") and callable(client_obj.close):
@@ -445,8 +448,11 @@ class NowPlayingService:
 
     def _trigger_recognition(self, now: float, rms: float) -> None:
         """Queue a recognition task from the current ring buffer if no lookup is active."""
+        # Single-flight guard: skip if a Shazam request is already in flight so
+        # slow network calls or ARMv7 CPU spikes do not queue overlapping lookups.
         if self._recognize_task is not None and not self._recognize_task.done():
             return
+        # Wait for at least half a clip window so newly started playback has enough audio.
         if len(self._ring_buffer) < max(2, self._ring_buffer.maxlen // 2):
             return
 
@@ -480,6 +486,8 @@ class NowPlayingService:
                 )
 
                 while True:
+                    # Blocks for one full chunk (~250ms by default); ALSA capture stalls
+                    # or buffer overruns show up as delayed chunks or IncompleteReadError.
                     chunk = await stdout.readexactly(chunk_bytes)
                     self._ring_buffer.append(chunk)
                     now = time.monotonic()
@@ -552,6 +560,7 @@ class NowPlayingService:
             finally:
                 await self._stop_arecord()
 
+            # Brief pause before reopening ALSA so a wedged capture device can settle.
             await asyncio.sleep(1.5)
 
 

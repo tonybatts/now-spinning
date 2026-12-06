@@ -5,6 +5,7 @@ const POLL_INTERVAL_MS = 500;
 
 let activeBottomMode = "art";
 let lastLyricsKey = "";
+let apiReachable = true;
 
 // Cache DOM nodes once at startup rather than querying on every 500ms tick.
 const elements = {
@@ -29,6 +30,12 @@ const elements = {
   updatedAt: document.getElementById("updatedAt")
 };
 
+function showMeterArtPlaceholder() {
+  elements.meterArt.removeAttribute("src");
+  elements.meterArt.classList.remove("visible");
+  elements.meterArtPlaceholder.style.display = "flex";
+}
+
 function setBottomMode(mode) {
   activeBottomMode = mode === "lyrics" ? "lyrics" : "art";
   const isLyrics = activeBottomMode === "lyrics";
@@ -52,9 +59,7 @@ function updateMeterArt(coverUrl, isPlaying) {
     elements.meterArt.classList.add("visible");
     elements.meterArtPlaceholder.style.display = "none";
   } else {
-    elements.meterArt.removeAttribute("src");
-    elements.meterArt.classList.remove("visible");
-    elements.meterArtPlaceholder.style.display = "flex";
+    showMeterArtPlaceholder();
   }
 }
 
@@ -136,14 +141,27 @@ function updateGateDiagnostics(rms, threshold, isPlaying, gateState) {
   }
 }
 
+function markApiDisconnected(statusText) {
+  apiReachable = false;
+  elements.playbackStatus.textContent = "API Offline";
+  elements.updatedAt.textContent = statusText;
+}
+
 async function pollMeter() {
   try {
     const response = await fetch("/api/now-playing", { cache: "no-store" });
-    if (!response.ok) return;
+    if (!response.ok) {
+      markApiDisconnected(`HTTP ${response.status}`);
+      return;
+    }
 
     const nowPlaying = await response.json();
-    const rms = Number(nowPlaying.rms || 0);
-    const threshold = Number(nowPlaying.threshold || DEFAULT_THRESHOLD);
+    apiReachable = true;
+
+    const parsedRms = Number(nowPlaying.rms);
+    const rms = Number.isFinite(parsedRms) ? parsedRms : 0;
+    const parsedThreshold = Number(nowPlaying.threshold);
+    const threshold = Number.isFinite(parsedThreshold) ? parsedThreshold : DEFAULT_THRESHOLD;
     const isAboveThreshold = rms >= threshold;
     const isPlaying = Boolean(nowPlaying.playing);
     // Derive gateState if an older/partial API payload omits explicit gate_state.
@@ -180,11 +198,20 @@ async function pollMeter() {
       elements.trackSub.textContent = "Waiting for audio above threshold";
     }
   } catch (error) {
+    if (apiReachable) {
+      markApiDisconnected("Connection error");
+    }
     console.debug("Meter poll skipped:", error);
   }
 }
 
+elements.meterArt.addEventListener("error", showMeterArtPlaceholder);
 elements.btnArtMode.addEventListener("click", () => setBottomMode("art"));
 elements.btnLyricsMode.addEventListener("click", () => setBottomMode("lyrics"));
-pollMeter();
-setInterval(pollMeter, POLL_INTERVAL_MS);
+
+async function pollLoop() {
+  await pollMeter();
+  setTimeout(pollLoop, POLL_INTERVAL_MS);
+}
+
+pollLoop();
