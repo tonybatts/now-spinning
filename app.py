@@ -16,6 +16,11 @@ from aiohttp_retry import ExponentialRetry
 from shazamio import Shazam
 from shazamio.client import HTTPClient
 
+try:
+    from shazamio.exceptions import RateLimited as ShazamRateLimited
+except ImportError:
+    ShazamRateLimited = None  # type: ignore[assignment,misc]
+
 # Detailed Shazam HTTP request and retry diagnostics.
 logging.basicConfig(
     level=logging.INFO,
@@ -48,6 +53,9 @@ RETRY_UNMATCHED_SECONDS = float(os.getenv("VINYL_RETRY_UNMATCHED_SECONDS", "4.0"
 RESCAN_MATCHED_SECONDS = float(os.getenv("VINYL_RESCAN_MATCHED_SECONDS", "7.0"))
 TRACK_GAP_DIP_SECONDS = float(os.getenv("VINYL_TRACK_GAP_DIP_SECONDS", "1.2"))
 TRACK_GAP_MIN_SPACING = float(os.getenv("VINYL_TRACK_GAP_MIN_SPACING", "6.0"))
+RATE_LIMIT_BACKOFF_SECONDS = float(
+    os.getenv("VINYL_RATE_LIMIT_BACKOFF_SECONDS", "45.0")
+)
 
 LRCLIB_USER_AGENT = os.getenv(
     "VINYL_LYRICS_USER_AGENT",
@@ -553,11 +561,17 @@ class NowPlayingService:
             )
 
             msg = str(exc)
+            is_rate_limited = (
+                (ShazamRateLimited is not None and isinstance(exc, ShazamRateLimited))
+                or type(exc).__name__ == "RateLimited"
+                or "429" in msg
+                or "rate limit" in msg.lower()
+            )
 
-            if "429" in msg:
-                self._backoff_until = time.monotonic() + 45.0
+            if is_rate_limited:
+                self._backoff_until = time.monotonic() + RATE_LIMIT_BACKOFF_SECONDS
                 print(
-                    f"[shazam] HTTP 429 rate limit ({elapsed_s:.1f}s) — backing off 45s"
+                    f"[shazam] rate limited ({elapsed_s:.1f}s) — backing off {RATE_LIMIT_BACKOFF_SECONDS:.0f}s"
                 )
 
             elif "timeout" in msg.lower():
