@@ -1,0 +1,342 @@
+/* Universal reset (must be *, not -) so padding/borders stay inside element widths. */
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+:root {
+  /* Surfaces & borders */
+  --bg-page: #0b0c0e;
+  --bg-panel: #14171d;
+  --bg-control-active: #1f2937;
+  --border-subtle: #242934;
+  --border-control: #262b36;
+
+  /* Text */
+  --text-primary: #f3f4f6;
+  --text-muted: #9ca3af;
+  --text-placeholder: #6b7280;
+  --text-link: #93c5fd;
+
+  /* Gate & meter accents */
+  --accent-open: #34d399;
+  --accent-below: #60a5fa;
+  --accent-warn: #fbbf24;
+
+  /* Layout & sizing */
+  --max-width: 480px;
+  --stack-gap: 10px;
+  --radius-panel: 16px;
+  --radius-tile: 12px;
+  --art-active-size: min(100%, 200px);
+}
+
+/* Lock viewport to mobile screen height and respect iOS safe areas. */
+body {
+  background: var(--bg-page);
+  color: var(--text-primary);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+  padding: calc(14px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
+    calc(14px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+  display: flex;
+  justify-content: center;
+}
+
+.wrap {
+  width: 100%;
+  max-width: var(--max-width);
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--stack-gap);
+}
+
+.panel {
+  background: var(--bg-panel);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-panel);
+  padding: 14px 16px;
+}
+
+.meter-panel {
+  flex: 0 0 auto;
+}
+
+.eyebrow {
+  font-size: 0.72rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+/* tabular-nums keeps digits from shifting horizontally as RMS updates every 500ms. */
+.rms-readout {
+  font-size: 2.2rem;
+  font-weight: 700;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+
+.meta-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+  margin-top: 8px;
+  font-variant-numeric: tabular-nums;
+}
+
+.bar-track {
+  position: relative;
+  height: 20px;
+  background: var(--bg-page);
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--border-control);
+  margin-top: 12px;
+}
+
+.bar-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--accent-open);
+  transition:
+    width 0.2s ease,
+    background 0.2s ease;
+}
+
+.bar-fill.below {
+  background: var(--accent-below);
+}
+
+/* Positioned dynamically via JS to match the configured silence RMS threshold. */
+.thresh-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  background: var(--accent-warn);
+}
+
+.status-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--stack-gap);
+  flex: 0 0 auto;
+}
+
+.kv-label {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.kv-val {
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
+}
+
+.kv-val.open {
+  color: var(--accent-open);
+}
+
+.kv-val.muted {
+  color: var(--accent-warn);
+}
+
+.kv-val.closed {
+  color: var(--text-muted);
+}
+
+.kv-sub {
+  color: var(--text-muted);
+  font-size: 0.78rem;
+  margin-top: 3px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* min-height: 0 allows inner flex/scroll containers to shrink inside 100dvh. */
+.match-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.match-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.seg-toggle {
+  display: inline-flex;
+  background: var(--bg-page);
+  border: 1px solid var(--border-control);
+  border-radius: 10px;
+  padding: 2px;
+}
+
+.seg-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.74rem;
+  font-weight: 600;
+  padding: 4px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.seg-btn.active {
+  background: var(--bg-control-active);
+  color: var(--text-primary);
+}
+
+/* Default stacked layout for active matches; overridden by .idle when no track is active. */
+.match-art-row {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+/* Compact horizontal row when idle so the meter stays scannable without empty space. */
+.match-art-row.idle {
+  flex-direction: row;
+  justify-content: flex-start;
+  align-items: center;
+  text-align: left;
+  gap: 14px;
+}
+
+.meter-art,
+.meter-art-placeholder {
+  border-radius: var(--radius-tile);
+  flex-shrink: 0;
+}
+
+/* Active track cover art: centered and scaled up to 200px while staying within height. */
+.meter-art {
+  width: var(--art-active-size);
+  max-height: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  background: var(--bg-panel);
+  display: none;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.meter-art.visible {
+  display: block;
+}
+
+.meter-art-placeholder {
+  width: 68px;
+  height: 68px;
+  background: var(--bg-page);
+  border: 1px solid var(--border-control);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-placeholder);
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.match-meta {
+  min-width: 0;
+  width: 100%;
+  flex: 0 1 auto;
+}
+
+.match-art-row.idle .match-meta {
+  flex: 1 1 auto;
+}
+
+.track-title {
+  font-size: 1.22rem;
+  font-weight: 700;
+  line-height: 1.22;
+  margin-bottom: 3px;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.track-sub {
+  color: var(--text-muted);
+  font-size: 0.9rem;
+  line-height: 1.32;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.match-art-row.idle .track-title {
+  font-size: 1.08rem;
+  -webkit-line-clamp: 1;
+}
+
+.match-art-row.idle .track-sub {
+  font-size: 0.85rem;
+  -webkit-line-clamp: 1;
+}
+
+/* Scrollable lyrics pane toggled via the Art | Lyrics segmented control. */
+.meter-lyrics-box {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+  display: none;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.meter-lyrics-box.visible {
+  display: flex;
+}
+
+.meter-lyrics-line {
+  font-size: 0.92rem;
+  line-height: 1.38;
+  color: var(--text-primary);
+}
+
+.meter-lyrics-empty {
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
+
+a.back-link {
+  color: var(--text-link);
+  text-decoration: none;
+  font-size: 0.85rem;
+  align-self: flex-start;
+  flex: 0 0 auto;
+}
