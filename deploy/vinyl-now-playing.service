@@ -1,0 +1,17 @@
+[Unit]
+Description=Vinyl Now-Playing Kiosk Service
+After=network-online.target sound.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/vinyl-now-playing
+# Set your Denon AVR IP via `systemctl edit` or uncomment and replace below:
+#Environment="DENON_HOST=<DENON_AVR_IP>"
+ExecStart=/home/pi/vinyl-now-playing/.venv/bin/python -u /home/pi/vinyl-now-playing/app.py
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
