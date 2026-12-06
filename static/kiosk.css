@@ -1,14 +1,20 @@
+/* Default theme tokens; kiosk.js dynamically overrides --bg-glow, --accent,
+   and --border-tint from sampled cover artwork when available. */
 :root {
   --bg-base: #0b0c0e;
   --bg-glow: rgba(99, 102, 241, 0.22);
   --accent: #a5b4fc;
   --border-tint: rgba(255, 255, 255, 0.12);
 }
+
+/* Reset box model and spacing across elements. */
 * {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
 }
+
+/* Full-viewport centered kiosk canvas with smooth ambient color transitions. */
 body {
   background: radial-gradient(circle at 22% 50%, var(--bg-glow), transparent 58%), var(--bg-base);
   color: #f3f4f6;
@@ -22,6 +28,8 @@ body {
   padding: 24px;
   transition: background 1.2s ease;
 }
+
+/* Main now-playing container with translucent glass surface and tinted border. */
 .card {
   display: flex;
   align-items: center;
@@ -35,6 +43,8 @@ body {
   backdrop-filter: blur(12px);
   transition: border-color 1.2s ease;
 }
+
+/* Square cover artwork frame; flex-shrink: 0 preserves proportions in row layout. */
 .art {
   width: 340px;
   height: 340px;
@@ -44,6 +54,8 @@ body {
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
   flex-shrink: 0;
 }
+
+/* Fallback box when no cover art is available or image loading fails. */
 .art-placeholder {
   width: 340px;
   height: 340px;
@@ -59,9 +71,13 @@ body {
   text-transform: uppercase;
   flex-shrink: 0;
 }
+
+/* min-width: 0 lets long track/artist/album strings wrap instead of overflowing flex rows. */
 .meta {
   min-width: 0;
 }
+
+/* Eyebrow status label tinted with the active accent color. */
 .label {
   font-size: 0.9rem;
   letter-spacing: 0.16em;
@@ -70,6 +86,8 @@ body {
   margin-bottom: 12px;
   transition: color 1.2s ease;
 }
+
+/* Primary track title hierarchy. */
 .title {
   font-size: 3rem;
   font-weight: 700;
@@ -77,22 +95,27 @@ body {
   margin-bottom: 14px;
   word-wrap: break-word;
 }
+
 .artist {
   font-size: 1.8rem;
   color: #e5e7eb;
   margin-bottom: 10px;
   word-wrap: break-word;
 }
+
 .album {
   font-size: 1.25rem;
   color: #9ca3af;
   word-wrap: break-word;
 }
+
+/* Standby state shown when no vinyl playback is gated active. */
 .idle {
   text-align: center;
   color: #6b7280;
   padding: 16px;
 }
+
 .idle h1 {
   font-size: 2.2rem;
   font-weight: 500;
@@ -100,15 +123,18 @@ body {
   text-transform: uppercase;
   margin-bottom: 10px;
 }
+
 .idle p {
   font-size: 1.1rem;
   color: #4b5563;
 }
 
+/* Stack card vertically and scale typography/artwork for narrower viewports. */
 @media (max-width: 768px) {
   body {
     padding: 16px;
   }
+
   .card {
     flex-direction: column;
     text-align: center;
@@ -116,31 +142,38 @@ body {
     padding: 24px 20px;
     border-radius: 20px;
   }
+
   .art,
   .art-placeholder {
     width: min(64vw, 240px);
     height: min(64vw, 240px);
     border-radius: 14px;
   }
+
   .label {
     font-size: 0.78rem;
     letter-spacing: 0.14em;
     margin-bottom: 8px;
   }
+
   .title {
     font-size: 1.75rem;
     margin-bottom: 8px;
   }
+
   .artist {
     font-size: 1.15rem;
     margin-bottom: 6px;
   }
+
   .album {
     font-size: 0.95rem;
   }
+
   .idle h1 {
     font-size: 1.5rem;
   }
+
   .idle p {
     font-size: 0.95rem;
   }

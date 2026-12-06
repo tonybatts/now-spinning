@@ -130,6 +130,7 @@ function updateGateDiagnostics(rms, threshold, isPlaying, gateState) {
     elements.audioGateTile.textContent = "Audio Gated Open";
     elements.audioGateTile.classList.add("open");
     elements.audioGateSub.textContent = rms >= threshold ? "Streaming / recognizing" : "Idle hold countdown";
+    // Treat above-threshold samples as start-hold even if gate_state lags before start_hold completes.
   } else if (gateState === "start_hold" || rms >= threshold) {
     elements.audioGateTile.textContent = "Start Hold";
     elements.audioGateTile.classList.add("muted");
@@ -174,6 +175,7 @@ async function pollMeter() {
     elements.rmsBar.style.width = `${fillPercent}%`;
     elements.rmsBar.className = isAboveThreshold ? "bar-fill" : "bar-fill below";
 
+    // Clamp marker position slightly inside the bar bounds so the indicator stays visible on edges.
     const thresholdPercent = Math.min(98, Math.max(2, (threshold / RMS_SCALE_MAX) * 100));
     elements.threshMarker.style.left = `${thresholdPercent}%`;
     elements.threshLabel.textContent = `Threshold: ${threshold.toFixed(1)}`;
@@ -209,6 +211,7 @@ elements.meterArt.addEventListener("error", showMeterArtPlaceholder);
 elements.btnArtMode.addEventListener("click", () => setBottomMode("art"));
 elements.btnLyricsMode.addEventListener("click", () => setBottomMode("lyrics"));
 
+// Wait for each poll to finish before scheduling the next timer so slow requests don't overlap.
 async function pollLoop() {
   await pollMeter();
   setTimeout(pollLoop, POLL_INTERVAL_MS);
