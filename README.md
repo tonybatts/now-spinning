@@ -7,8 +7,8 @@ Built with Python, ALSA, ShazamIO, and aiohttp, VinylPlayer turns a Raspberry Pi
 ## Interface Preview
 
 <p align="center">
-  <img src="assets/kiosk.png" width="72%" alt="VinylPlayer main kiosk" />
-  <img src="assets/meter.png" width="23%" alt="VinylPlayer audio diagnostics" />
+  <img src="assets/kiosk.png" width="70%" alt="VinylPlayer main kiosk" />
+  <img src="assets/meter.png" width="29%" alt="VinylPlayer audio diagnostics" />
 </p>
 
 <p align="center">
