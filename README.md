@@ -1,14 +1,14 @@
-# VinylPlayer
+# NowSpinning
 
 A self-hosted, Raspberry Pi-powered now-playing display for vinyl records. It listens to your turntable's audio output, automatically identifies what's playing using ShazamIO, and displays track information, album artwork, and lyrics on a dedicated kiosk display.
 
-Built with Python, ALSA, ShazamIO, and aiohttp, VinylPlayer turns a Raspberry Pi and a small USB audio interface into a dedicated companion for your turntable.
+Built with Python, ALSA, ShazamIO, and aiohttp, NowSpinning turns a Raspberry Pi and a small USB audio interface into a dedicated companion for your turntable.
 
 ## Interface Preview
 
 <p align="center">
-  <img src="assets/kiosk.png" width="70%" alt="VinylPlayer main kiosk" />
-  <img src="assets/meter.png" width="29%" alt="VinylPlayer audio diagnostics" />
+  <img src="assets/kiosk.png" width="70%" alt="NowSpinning main kiosk" />
+  <img src="assets/meter.png" width="29%" alt="NowSpinning audio diagnostics" />
 </p>
 
 <p align="center">
@@ -96,7 +96,7 @@ Repository reference files live in `deploy/` and should stay in sync with instal
 3. Select OS: Raspberry Pi OS (other) -> Raspberry Pi OS (32-bit) with Desktop (Debian 13 Trixie, `armv7l`).
 4. In OS Customization (Edit Settings):
    - Set username to `pi` (matching `/home/pi` and `User=pi` in the service unit) and set a password.
-   - Set hostname (for example, `vinylplayer.local` or `VinylPlayer`).
+   - Set hostname (for example, `NowSpinning.local` or `NowSpinning`).
    - Configure Wi-Fi and system timezone.
    - Enable SSH.
 5. Flash the image to the microSD card, insert it into the Raspberry Pi 3B+, connect the line-level audio input and HDMI display, and power on.
@@ -134,7 +134,7 @@ Repository reference files live in `deploy/` and should stay in sync with instal
 
 1. Clone the repository and enter the project directory:
    ```bash
-   git clone https://github.com/tonybatts/vinyl-player.git ~/vinyl-now-playing
+   git clone https://github.com/tonybatts/now-spinning.git ~/vinyl-now-playing
    cd ~/vinyl-now-playing
    ```
 2. Create the virtual environment and install pinned dependencies:
@@ -293,4 +293,4 @@ required.
 
 ## License
 
-VinylPlayer is open source software licensed under the [MIT License](LICENSE).
+NowSpinning is open source software licensed under the [MIT License](LICENSE).
