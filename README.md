@@ -5,8 +5,8 @@ Self-hosted Raspberry Pi "now-playing" kiosk for vinyl playback. Captures line-l
 ## System Overview & Architecture
 
 - **Host & OS Image:** Raspberry Pi 3B+ running Raspberry Pi OS with Desktop (32-bit `armv7l`, Debian 13 Trixie) under `systemd` (`vinyl-now-playing.service`), with project code in `~/vinyl-now-playing` and Python dependencies in `.venv/`. Python `3.13.5` on `armv7l` is the tested runtime environment rather than a strict patch-version lock.
-- **Audio Capture & RMS Gating:** Captures line-level audio via ALSA `arecord` (`VINYL_ALSA_DEVICE`, default `plughw:2,0`) and gates recognition using RMS signal levels against `VINYL_RMS_THRESHOLD` (default `150.0`), using start-hold / active / idle-hold states rather than external AVR Telnet polling.
-- **Track Recognition & Backend:** Captures audio clips (`VINYL_CLIP_SECONDS`, default `6.0`) when gated active, identifies tracks using `shazamio`, and serves the web UI and `/api/now-playing` via `aiohttp` (`VINYL_HOST` defaults to `0.0.0.0`, `VINYL_PORT` defaults to `8080`).
+- **Audio Capture & RMS Gating:** Captures line-level audio via ALSA `arecord` (`VINYL_ALSA_DEVICE`, default `plughw:2,0`) and gates recognition using RMS signal levels against `VINYL_RMS_THRESHOLD` (default `500.0`), using start-hold / active / idle-hold states rather than external AVR Telnet polling.
+- **Track Recognition & Backend:** Captures audio clips (`VINYL_CLIP_SECONDS`, default `4.5`) when gated active, identifies tracks using `shazamio`, and serves the web UI and `/api/now-playing` via `aiohttp` (`VINYL_HOST` defaults to `0.0.0.0`, `VINYL_PORT` defaults to `8080`).
 - **Web UI & `/meter` Diagnostics:** Serves the main kiosk display at `/`, a diagnostic level meter and gate view at `/meter`, and static frontend assets from `/static/` (`static/kiosk.js`, `static/meter.css`, and `static/meter.js`).
 - **Kiosk Display & Remote Access:** Runs a Wayland session via `labwc` and launches Chromium in kiosk mode pointing to `http://127.0.0.1:8080`, with GNOME Keyring suppressed (`--password-store=basic` and optional `~/.config/autostart/` `.desktop` overrides) and the pointer moved off-screen with `wlrctl`. Because `VINYL_HOST` defaults to `0.0.0.0`, `/meter` or `/` can also be opened from another device on your LAN via `http://<PI_IP_ADDRESS>:8080`.
 
@@ -28,6 +28,7 @@ flowchart LR
 Repository reference files live in `deploy/` and should stay in sync with installed system files when deployment configuration changes:
 
 - `app.py` — Main Python service (`aiohttp` server for `/`, `/meter`, `/api/now-playing`, and `/static/`, `arecord` line-level capture, RMS audio gating, and `shazamio` recognition).
+- `requirements.txt` — Pinned Python dependencies (`aiohttp`, `aiohttp-retry`, `shazamio`) installed into `.venv/`.
 - `static/` — Static frontend assets served at `/static/` (`kiosk.js` for the main kiosk display; `meter.css` and `meter.js` for `/meter` polling, gate diagnostics, cover art, and incremental lyrics updates).
 - `deploy/vinyl-now-playing.service` — Repository reference copy of `/etc/systemd/system/vinyl-now-playing.service`.
 - `deploy/labwc-autostart` — Repository reference copy of `~/.config/labwc/autostart`.
@@ -216,21 +217,22 @@ Configure overrides via `sudo systemctl edit vinyl-now-playing.service` (`/etc/s
 
 ```ini
 [Service]
-Environment="VINYL_RESCAN_MATCHED_SECONDS=3.5"
-Environment="VINYL_CLIP_SECONDS=3.5"
-Environment="VINYL_TRACK_GAP_MIN_SPACING=2.5"
+Environment="VINYL_CLIP_SECONDS=4.5"
+Environment="VINYL_RESCAN_MATCHED_SECONDS=8"
+Environment="VINYL_TRACK_GAP_MIN_SPACING=6"
 ```
 
 Key environment variables in `app.py`:
 
 - **`VINYL_HOST` / `VINYL_PORT` (defaults `0.0.0.0` / `8080`):** Bind address and port for the `aiohttp` server.
 - **`VINYL_ALSA_DEVICE` (default `plughw:2,0`):** ALSA capture device passed to `arecord`.
-- **`VINYL_RMS_THRESHOLD` (default `150.0`):** RMS signal level required to gate audio active.
-- **`VINYL_CLIP_SECONDS` (default `6.0`):** Clip length analyzed for recognition.
-- **`VINYL_RESCAN_MATCHED_SECONDS` (default `7.0`):** Rescan interval while a track is already matched.
-- **`VINYL_RETRY_UNMATCHED_SECONDS` (default `4.0`):** Retry delay when a clip does not match.
+- **`VINYL_RMS_THRESHOLD` (default `500`):** RMS signal level required to gate audio active.
+- **`VINYL_CLIP_SECONDS` (default `4.5`):** Clip length analyzed for recognition.
+- **`VINYL_RESCAN_MATCHED_SECONDS` (default `15`):** Rescan interval while a track is already matched.
+- **`VINYL_RETRY_UNMATCHED_SECONDS` (default `8.0`):** Retry delay when a clip does not match.
 - **`VINYL_TRACK_GAP_DIP_SECONDS` / `VINYL_TRACK_GAP_MIN_SPACING` (defaults `1.2` / `6.0`):** Audio dip and spacing thresholds for detecting track gaps.
 - **`VINYL_START_HOLD_SECONDS` / `VINYL_IDLE_HOLD_SECONDS` (defaults `0.5` / `15.0`):** Hold timers for gating start and idle return.
+- **`VINYL_RATE_LIMIT_BACKOFF_SECONDS` (default `45.0`):** Backoff duration in seconds when rate-limited by `shazamio`.
 
 ### Network Security
 
