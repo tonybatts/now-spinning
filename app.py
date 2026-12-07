@@ -2,6 +2,7 @@ from array import array
 import asyncio
 from collections import deque
 import io
+import logging
 import math
 import os
 from pathlib import Path
@@ -11,7 +12,28 @@ from typing import Any, Deque, Dict, List, Optional, Set, Tuple
 import wave
 
 from aiohttp import ClientSession, ClientTimeout, web
+from aiohttp_retry import ExponentialRetry
 from shazamio import Shazam
+from shazamio.client import HTTPClient
+
+try:
+    from shazamio.exceptions import RateLimited as ShazamRateLimited
+except ImportError:
+    ShazamRateLimited = None  # type: ignore[assignment,misc]
+
+# Detailed Shazam HTTP request and retry diagnostics.
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+)
+
+logging.getLogger("shazamio.request").setLevel(logging.WARNING)
+
+shazam_request_logger = logging.getLogger("shazamio.request")
+shazam_request_logger.setLevel(logging.WARNING)
+
+shazam_logger = logging.getLogger("shazamio")
+shazam_logger.setLevel(logging.WARNING)
 
 # ALSA capture configuration (16 kHz mono S16_LE works well for speech/music fingerprinting
 # while keeping per-chunk CPU cost low on ARMv7).
@@ -21,19 +43,23 @@ CHANNELS = int(os.getenv("VINYL_CHANNELS", "1"))
 CHUNK_MS = int(os.getenv("VINYL_CHUNK_MS", "250"))
 
 # Turntable playback gating thresholds and hold timers.
-CLIP_SECONDS = float(os.getenv("VINYL_CLIP_SECONDS", "6.0"))
-RMS_THRESHOLD = float(os.getenv("VINYL_RMS_THRESHOLD", "150.0"))
+CLIP_SECONDS = float(os.getenv("VINYL_CLIP_SECONDS", "4.5"))
+RMS_THRESHOLD = float(os.getenv("VINYL_RMS_THRESHOLD", "500.0"))
 START_HOLD_SECONDS = float(os.getenv("VINYL_START_HOLD_SECONDS", "0.5"))
 IDLE_HOLD_SECONDS = float(os.getenv("VINYL_IDLE_HOLD_SECONDS", "15.0"))
 
 # Recognition cadence and inter-track dip detection.
-RETRY_UNMATCHED_SECONDS = float(os.getenv("VINYL_RETRY_UNMATCHED_SECONDS", "4.0"))
-RESCAN_MATCHED_SECONDS = float(os.getenv("VINYL_RESCAN_MATCHED_SECONDS", "7.0"))
+RETRY_UNMATCHED_SECONDS = float(os.getenv("VINYL_RETRY_UNMATCHED_SECONDS", "8.0"))
+RESCAN_MATCHED_SECONDS = float(os.getenv("VINYL_RESCAN_MATCHED_SECONDS", "15.0"))
 TRACK_GAP_DIP_SECONDS = float(os.getenv("VINYL_TRACK_GAP_DIP_SECONDS", "1.2"))
 TRACK_GAP_MIN_SPACING = float(os.getenv("VINYL_TRACK_GAP_MIN_SPACING", "6.0"))
+RATE_LIMIT_BACKOFF_SECONDS = float(
+    os.getenv("VINYL_RATE_LIMIT_BACKOFF_SECONDS", "45.0")
+)
 
 LRCLIB_USER_AGENT = os.getenv(
-    "VINYL_LYRICS_USER_AGENT", "VinylPlayer/1.0 (https://github.com/tonybatts/vinyl-player)"
+    "VINYL_LYRICS_USER_AGENT",
+    "VinylPlayer/1.0 (https://github.com/tonybatts/vinyl-player)",
 )
 
 HOST = os.getenv("VINYL_HOST", "0.0.0.0")
@@ -202,7 +228,20 @@ class NowPlayingService:
     """Manages ALSA audio capture, RMS gating, Shazam recognition, and lyrics lookups."""
 
     def __init__(self) -> None:
-        self.shazam = Shazam()
+        # Limit ShazamIO HTTP retries to prevent excessively long lookups.
+        retry_options = ExponentialRetry(
+            attempts=2,
+            start_timeout=0.5,
+            max_timeout=2.0,
+            factor=2.0,
+            statuses={500, 502, 503, 504},
+            retry_all_server_errors=False,
+        )
+
+        http_client = HTTPClient(retry_options=retry_options)
+
+        self.shazam = Shazam(http_client=http_client)
+        self._recognition_count = 0
         self.state: Dict[str, Any] = {
             "playing": False,
             "gate_state": "below_threshold",
@@ -377,9 +416,20 @@ class NowPlayingService:
 
         # shazamio has changed internal HTTP client attribute names across versions,
         # so probe common attributes and close any async client cleanly on shutdown.
-        for attr in ("session", "_session", "client", "_client", "http_client", "_http_client"):
+        for attr in (
+            "session",
+            "_session",
+            "client",
+            "_client",
+            "http_client",
+            "_http_client",
+        ):
             client_obj = getattr(self.shazam, attr, None)
-            if client_obj is not None and hasattr(client_obj, "close") and callable(client_obj.close):
+            if (
+                client_obj is not None
+                and hasattr(client_obj, "close")
+                and callable(client_obj.close)
+            ):
                 try:
                     maybe_coro = client_obj.close()
                     if asyncio.iscoroutine(maybe_coro):
@@ -390,31 +440,80 @@ class NowPlayingService:
     async def _recognize_from_buffer(
         self, wav_bytes: bytes, rms_snapshot: float, had_gap: bool
     ) -> None:
-        """Run Shazam recognition on a WAV snapshot and update track/lyrics state."""
+        """Run Shazam recognition with detailed diagnostic logging."""
+        self._recognition_count += 1
+        attempt_id = self._recognition_count
         started_at = time.monotonic()
+
+        wav_size_kb = len(wav_bytes) / 1024
+        audio_seconds = max(0, len(wav_bytes) - 44) / (SAMPLE_RATE * CHANNELS * 2)
+
+        print(
+            f"[shazam-request] #{attempt_id} START "
+            f"| audio={audio_seconds:.2f}s "
+            f"| wav={wav_size_kb:.1f}KB "
+            f"| RMS={rms_snapshot:.1f} "
+            f"| had_gap={had_gap}"
+        )
+
         try:
             raw = await self.shazam.recognize(wav_bytes)
+
             elapsed_s = time.monotonic() - started_at
+
             if not self.state["playing"]:
+                print(
+                    f"[shazam-response] #{attempt_id} "
+                    f"discarded: playback stopped "
+                    f"({elapsed_s:.1f}s)"
+                )
                 return
 
+            if isinstance(raw, dict):
+                print(
+                    f"[shazam-response] #{attempt_id} "
+                    f"received after {elapsed_s:.2f}s "
+                    f"| response_keys={list(raw.keys())}"
+                )
+            else:
+                print(
+                    f"[shazam-response] #{attempt_id} "
+                    f"unexpected response type={type(raw).__name__} "
+                    f"after {elapsed_s:.2f}s"
+                )
+
             parsed = parse_shazam_result(raw)
+
             if parsed:
                 parsed["rms"] = round(rms_snapshot, 1)
                 parsed["threshold"] = RMS_THRESHOLD
                 parsed["gate_state"] = "active"
+
                 track_key = (parsed["title"], parsed["artist"])
                 track_changed = track_key != self._last_track_key
+
                 self._last_track_key = track_key
                 parsed["lyrics"] = list(self._lyrics_cache.get(track_key, []))
+
                 self.state.update(parsed)
                 self._has_match = True
+
+                print(
+                    f"[shazam-match] #{attempt_id} "
+                    f"{parsed['artist']} — {parsed['title']} "
+                    f"| response_time={elapsed_s:.2f}s "
+                    f"| RMS={rms_snapshot:.1f}"
+                )
+
                 if track_changed:
                     print(
-                        f"[now-playing] {parsed['artist']} — {parsed['title']}"
+                        f"[now-playing] {parsed['artist']} — "
+                        f"{parsed['title']}"
                         + (f" ({parsed['album']})" if parsed["album"] else "")
-                        + f" [RMS {rms_snapshot:.1f}, {elapsed_s:.1f}s]"
+                        + f" [RMS {rms_snapshot:.1f}, "
+                        f"{elapsed_s:.1f}s]"
                     )
+
                     if track_key not in self._lyrics_cache:
                         self._spawn_task(
                             self._load_lyrics_for_track(
@@ -424,26 +523,65 @@ class NowPlayingService:
                                 parsed["album"],
                             )
                         )
+
             else:
-                # Clear stale metadata if a track gap preceded an unmatched scan so a new
-                # side or song does not linger on the previous record's title.
                 if had_gap and self._has_match:
                     self._clear_track_metadata()
+
                 self.state["updated_at"] = int(time.time())
+
                 print(
-                    f"[unmatched] RMS {rms_snapshot:.1f} ({elapsed_s:.1f}s) — no Shazam match yet"
+                    f"[shazam-unmatched] #{attempt_id} "
+                    f"no track found "
+                    f"| response_time={elapsed_s:.2f}s "
+                    f"| RMS={rms_snapshot:.1f} "
+                    f"| response_type={type(raw).__name__}"
                 )
+
+                if isinstance(raw, dict):
+                    track = raw.get("track")
+                    if track is None:
+                        print(
+                            f"[shazam-unmatched] #{attempt_id} "
+                            f"response contained no track field"
+                        )
+
         except asyncio.CancelledError:
+            print(f"[shazam-cancelled] #{attempt_id}")
             raise
+
         except Exception as exc:
             elapsed_s = time.monotonic() - started_at
+
+            print(
+                f"[shazam-error] #{attempt_id} "
+                f"after {elapsed_s:.2f}s "
+                f"| type={type(exc).__name__} "
+                f"| error={exc!r}"
+            )
+
             msg = str(exc)
-            if "429" in msg:
-                self._backoff_until = time.monotonic() + 45.0
-                print(f"[shazam] HTTP 429 rate limit ({elapsed_s:.1f}s) — backing off 45s")
-            else:
-                print(f"[error] Shazam lookup failed after {elapsed_s:.1f}s: {exc}")
+            is_rate_limited = (
+                (ShazamRateLimited is not None and isinstance(exc, ShazamRateLimited))
+                or type(exc).__name__ == "RateLimited"
+                or "429" in msg
+                or "rate limit" in msg.lower()
+            )
+
+            if is_rate_limited:
+                self._backoff_until = time.monotonic() + RATE_LIMIT_BACKOFF_SECONDS
+                print(
+                    f"[shazam] rate limited ({elapsed_s:.1f}s) — backing off {RATE_LIMIT_BACKOFF_SECONDS:.0f}s"
+                )
+
+            elif "timeout" in msg.lower():
+                print(f"[shazam-timeout] #{attempt_id} request timed out")
+
         finally:
+            total_elapsed = time.monotonic() - started_at
+
+            print(f"[shazam-finished] #{attempt_id} total_time={total_elapsed:.2f}s")
+
             self._last_recognition_at = time.monotonic()
 
     def _trigger_recognition(self, now: float, rms: float) -> None:
@@ -460,14 +598,14 @@ class NowPlayingService:
         wav_bytes = pcm_to_wav_bytes(pcm_snapshot)
         had_gap = self._had_track_gap
         self._had_track_gap = False
-        task = asyncio.create_task(
-            self._recognize_from_buffer(wav_bytes, rms, had_gap)
-        )
+        task = asyncio.create_task(self._recognize_from_buffer(wav_bytes, rms, had_gap))
         self._recognize_task = task
         task.add_done_callback(
-            lambda t: setattr(self, "_recognize_task", None)
-            if self._recognize_task is t
-            else None
+            lambda t: (
+                setattr(self, "_recognize_task", None)
+                if self._recognize_task is t
+                else None
+            )
         )
 
     async def recognition_loop(self) -> None:
@@ -545,7 +683,8 @@ class NowPlayingService:
                                 self._had_track_gap = True
                             if elapsed_below >= IDLE_HOLD_SECONDS:
                                 self._set_idle(
-                                    rms, f"RMS < {RMS_THRESHOLD} for {elapsed_below:.1f}s"
+                                    rms,
+                                    f"RMS < {RMS_THRESHOLD} for {elapsed_below:.1f}s",
                                 )
                         else:
                             self.state["gate_state"] = "below_threshold"
