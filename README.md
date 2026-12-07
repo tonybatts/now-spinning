@@ -1,12 +1,44 @@
 # VinylPlayer
 
-Self-hosted Raspberry Pi "now-playing" kiosk for vinyl playback. Captures line-level input audio via ALSA (`arecord`), uses RMS signal gating to detect playback, identifies tracks with `shazamio`, and serves a live web UI (including the main kiosk `/` and level/gate diagnostics at `/meter`) with `aiohttp` on port `8080` for a Chromium kiosk running under `labwc` (Wayland).
+A self-hosted, Raspberry Pi-powered now-playing display for vinyl records. It listens to your turntable's audio output, automatically identifies what's playing using ShazamIO, and displays track information, album artwork, and lyrics on a dedicated kiosk display.
+
+Built with Python, ALSA, ShazamIO, and aiohttp, VinylPlayer turns a Raspberry Pi and a small USB audio interface into a dedicated companion for your turntable.
+
+## Interface Preview
+
+<p align="center">
+  <img src="assets/kiosk.png" width="72%" alt="VinylPlayer main kiosk" />
+  <img src="assets/meter.png" width="23%" alt="VinylPlayer audio diagnostics" />
+</p>
+
+<p align="center">
+  <sub>Main Now Playing Display · Audio Diagnostics</sub>
+</p>
+
+## Features
+
+- **Automatic Track Recognition:** Identifies vinyl records using ShazamIO.
+- **Live Now Playing Display:** Shows track title, artist, album, and cover artwork.
+- **Audio Signal Detection:** Uses RMS-based audio gating to detect when vinyl playback starts and stops.
+- **Lyrics Display:** Retrieves and displays lyrics when available.
+- **Audio Diagnostics:** Provides a live RMS meter and gate-state visualization at `/meter`.
+- **Raspberry Pi Kiosk:** Runs automatically on boot in a fullscreen Chromium display.
+- **Remote Access:** Access the now-playing interface and diagnostics from other devices on your local network.
+
+## Hardware Requirements
+
+- Raspberry Pi 3B+ (or compatible Raspberry Pi)
+- microSD card with sufficient storage
+- USB audio capture interface with line-level input
+- Turntable or audio receiver with line-level output
+- HDMI display for the kiosk interface
+- Network connection for ShazamIO recognition
 
 ## System Overview & Architecture
 
 - **Host & OS Image:** Raspberry Pi 3B+ running Raspberry Pi OS with Desktop (32-bit `armv7l`, Debian 13 Trixie) under `systemd` (`vinyl-now-playing.service`), with project code in `~/vinyl-now-playing` and Python dependencies in `.venv/`. Python `3.13.5` on `armv7l` is the tested runtime environment rather than a strict patch-version lock.
-- **Audio Capture & RMS Gating:** Captures line-level audio via ALSA `arecord` (`VINYL_ALSA_DEVICE`, default `plughw:2,0`) and gates recognition using RMS signal levels against `VINYL_RMS_THRESHOLD` (default `500.0`), using start-hold / active / idle-hold states rather than external AVR Telnet polling.
-- **Track Recognition & Backend:** Captures audio clips (`VINYL_CLIP_SECONDS`, default `4.5`) when gated active, identifies tracks using `shazamio`, and serves the web UI and `/api/now-playing` via `aiohttp` (`VINYL_HOST` defaults to `0.0.0.0`, `VINYL_PORT` defaults to `8080`).
+- **Audio Capture & RMS Gating:** Captures line-level audio via ALSA `arecord` (`VINYL_ALSA_DEVICE`, default `plughw:2,0`) and gates recognition using RMS signal levels against `VINYL_RMS_THRESHOLD` (default `150.0`), using start-hold / active / idle-hold states rather than external AVR Telnet polling.
+- **Track Recognition & Backend:** Captures audio clips (`VINYL_CLIP_SECONDS`, default `6.0`) when gated active, identifies tracks using `shazamio`, and serves the web UI and `/api/now-playing` via `aiohttp` (`VINYL_HOST` defaults to `0.0.0.0`, `VINYL_PORT` defaults to `8080`).
 - **Web UI & `/meter` Diagnostics:** Serves the main kiosk display at `/`, a diagnostic level meter and gate view at `/meter`, and static frontend assets from `/static/` (`static/kiosk.js`, `static/meter.css`, and `static/meter.js`).
 - **Kiosk Display & Remote Access:** Runs a Wayland session via `labwc` and launches Chromium in kiosk mode pointing to `http://127.0.0.1:8080`, with GNOME Keyring suppressed (`--password-store=basic` and optional `~/.config/autostart/` `.desktop` overrides) and the pointer moved off-screen with `wlrctl`. Because `VINYL_HOST` defaults to `0.0.0.0`, `/meter` or `/` can also be opened from another device on your LAN via `http://<PI_IP_ADDRESS>:8080`.
 
@@ -17,8 +49,8 @@ flowchart LR
     TT[Turntable / Line-Level Input] --> USB[USB Audio Capture Interface]
     USB --> ALSA[ALSA / arecord]
     ALSA --> GATE[RMS Gating & Clip Buffer]
-    GATE --> SHAZAM[shazamio Recognition]
-    SHAZAM --> API[aiohttp Backend :8080 /api/now-playing]
+    GATE --> SHAZAMIO[shazamio Recognition]
+    SHAZAMIO --> API[aiohttp Backend :8080 /api/now-playing]
     API --> KIOSK[Main Kiosk / - kiosk.js]
     API --> METER[Diagnostics /meter - meter.js]
 ```
@@ -28,7 +60,7 @@ flowchart LR
 Repository reference files live in `deploy/` and should stay in sync with installed system files when deployment configuration changes:
 
 - `app.py` — Main Python service (`aiohttp` server for `/`, `/meter`, `/api/now-playing`, and `/static/`, `arecord` line-level capture, RMS audio gating, and `shazamio` recognition).
-- `requirements.txt` — Pinned Python dependencies (`aiohttp`, `aiohttp-retry`, `shazamio`) installed into `.venv/`.
+- `requirements.txt` — Pinned Python dependencies installed into `.venv/`.
 - `static/` — Static frontend assets served at `/static/` (`kiosk.js` for the main kiosk display; `meter.css` and `meter.js` for `/meter` polling, gate diagnostics, cover art, and incremental lyrics updates).
 - `deploy/vinyl-now-playing.service` — Repository reference copy of `/etc/systemd/system/vinyl-now-playing.service`.
 - `deploy/labwc-autostart` — Repository reference copy of `~/.config/labwc/autostart`.
@@ -59,7 +91,7 @@ Repository reference files live in `deploy/` and should stay in sync with instal
 
 ### 1. Download & Flash Raspberry Pi OS
 
-1. Download Raspberry Pi Imager from https://www.raspberrypi.com/software/.
+1. Download Raspberry Pi Imager from [https://www.raspberrypi.com/software/](https://www.raspberrypi.com/software/).
 2. Select Device: Raspberry Pi 3.
 3. Select OS: Raspberry Pi OS (other) -> Raspberry Pi OS (32-bit) with Desktop (Debian 13 Trixie, `armv7l`).
 4. In OS Customization (Edit Settings):
@@ -112,7 +144,7 @@ Repository reference files live in `deploy/` and should stay in sync with instal
    pip install --upgrade pip
    pip install -r requirements.txt
    ```
-3. Test running the server manually and confirm `http://127.0.0.1:8080` (and `/meter`) responds:
+3. Test running the server manually and confirm `[http://127.0.0.1:8080](http://127.0.0.1:8080)` (and `/meter`) responds:
    ```bash
    python -u app.py
    ```
@@ -134,7 +166,7 @@ Repository reference files live in `deploy/` and should stay in sync with instal
 ### 6. Configure Wayland Kiosk Mode (labwc + Chromium + Cursor Hiding)
 
 1. Ensure desktop auto-login to the Wayland (`labwc`) session is enabled in `sudo raspi-config` (`System Options` -> `Boot / Auto Login` -> `Desktop Autologin`).
-2. Copy `deploy/labwc-autostart` to `~/.config/labwc/autostart` so Chromium opens `http://127.0.0.1:8080` in kiosk mode and `wlrctl` moves the pointer off-screen:
+2. Copy `deploy/labwc-autostart` to `~/.config/labwc/autostart` so Chromium opens `[http://127.0.0.1:8080](http://127.0.0.1:8080)` in kiosk mode and `wlrctl` moves the pointer off-screen:
    ```bash
    mkdir -p ~/.config/labwc
    cp /home/pi/vinyl-now-playing/deploy/labwc-autostart ~/.config/labwc/autostart
@@ -217,8 +249,8 @@ Configure overrides via `sudo systemctl edit vinyl-now-playing.service` (`/etc/s
 
 ```ini
 [Service]
-Environment="VINYL_CLIP_SECONDS=4.5"
 Environment="VINYL_RESCAN_MATCHED_SECONDS=8"
+Environment="VINYL_CLIP_SECONDS=4.5"
 Environment="VINYL_TRACK_GAP_MIN_SPACING=6"
 ```
 
@@ -226,13 +258,12 @@ Key environment variables in `app.py`:
 
 - **`VINYL_HOST` / `VINYL_PORT` (defaults `0.0.0.0` / `8080`):** Bind address and port for the `aiohttp` server.
 - **`VINYL_ALSA_DEVICE` (default `plughw:2,0`):** ALSA capture device passed to `arecord`.
-- **`VINYL_RMS_THRESHOLD` (default `500`):** RMS signal level required to gate audio active.
-- **`VINYL_CLIP_SECONDS` (default `4.5`):** Clip length analyzed for recognition.
-- **`VINYL_RESCAN_MATCHED_SECONDS` (default `15`):** Rescan interval while a track is already matched.
-- **`VINYL_RETRY_UNMATCHED_SECONDS` (default `8.0`):** Retry delay when a clip does not match.
-- **`VINYL_TRACK_GAP_DIP_SECONDS` / `VINYL_TRACK_GAP_MIN_SPACING` (defaults `1.2` / `6.0`):** Audio dip and spacing thresholds for detecting track gaps.
+- **`VINYL_RMS_THRESHOLD` (default `150.0`):** RMS signal level required to gate audio active.
+- **`VINYL_CLIP_SECONDS` (default `6.0`; `4.5` in active override):** Clip length analyzed for recognition.
+- **`VINYL_RESCAN_MATCHED_SECONDS` (default `7.0`; `8` in active override):** Rescan interval while a track is already matched.
+- **`VINYL_RETRY_UNMATCHED_SECONDS` (default `4.0`):** Retry delay when a clip does not match.
+- **`VINYL_TRACK_GAP_DIP_SECONDS` / `VINYL_TRACK_GAP_MIN_SPACING` (defaults `1.2` / `6.0`; `6` in active override):** Audio dip and spacing thresholds for detecting track gaps.
 - **`VINYL_START_HOLD_SECONDS` / `VINYL_IDLE_HOLD_SECONDS` (defaults `0.5` / `15.0`):** Hold timers for gating start and idle return.
-- **`VINYL_RATE_LIMIT_BACKOFF_SECONDS` (default `45.0`):** Backoff duration in seconds when rate-limited by `shazamio`.
 
 ### Network Security
 
@@ -259,3 +290,7 @@ required.
 
 - **Baseline (`main`):** Initial `app.py` and `.gitignore` snapshot.
 - **Feature Branch (`feat/line-audio-gating`):** Transitioning from Denon Telnet state gating to RMS audio signal gating, adding repository files (`README.md`, `requirements.txt`), extracting `/meter` and `kiosk.js` frontend assets served via `/static/`, and tuning recognition timing via `systemd` environment overrides.
+
+## License
+
+VinylPlayer is open source software licensed under the [MIT License](LICENSE).
