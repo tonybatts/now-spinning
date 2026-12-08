@@ -9,18 +9,38 @@ function resetTheme() {
   const root = document.documentElement;
   root.style.setProperty("--bg-glow", "rgba(99, 102, 241, 0.22)");
   root.style.setProperty("--accent", "#a5b4fc");
-  root.style.setProperty("--border-tint", "rgba(255, 255, 255, 0.12)");
+  root.style.setProperty("--border-tint", "rgba(255, 255, 255, 0.14)");
+}
+
+// Show or hide the full-bleed blurred artwork backdrop cleanly.
+function syncBackdrop(url) {
+  const backdrop = document.getElementById("backdrop");
+  const backdropImg = document.getElementById("backdrop-img");
+  if (!backdrop || !backdropImg) return;
+
+  if (!url) {
+    backdrop.classList.remove("active");
+    backdropImg.removeAttribute("src");
+    return;
+  }
+
+  if (backdropImg.getAttribute("src") !== url) {
+    backdropImg.src = url;
+  }
+  backdrop.classList.add("active");
 }
 
 // Sample cover artwork on a small offscreen canvas to derive ambient glow and accent colors.
 function applyPaletteFromImage(url) {
   if (!url) {
     currentCoverUrl = "";
+    syncBackdrop("");
     resetTheme();
     return;
   }
   if (url === currentCoverUrl) return;
   currentCoverUrl = url;
+  syncBackdrop(url);
 
   const img = new Image();
   // Request CORS access so getImageData() can read pixels from external cover art.
@@ -87,7 +107,7 @@ function applyPaletteFromImage(url) {
   img.src = url;
 }
 
-// Replace a broken cover <img> with the placeholder box and reset theme colors.
+// Replace a broken cover <img> with the placeholder box, hide backdrop, and reset theme colors.
 function renderFallbackArt(app) {
   const artEl = app.querySelector("img.art");
   if (!artEl) return;
@@ -96,6 +116,7 @@ function renderFallbackArt(app) {
   placeholder.textContent = "Vinyl";
   artEl.replaceWith(placeholder);
   currentCoverUrl = "";
+  syncBackdrop("");
   resetTheme();
 }
 

@@ -4,11 +4,13 @@
   --bg-base: #0b0c0e;
   --bg-glow: rgba(99, 102, 241, 0.22);
   --accent: #a5b4fc;
-  --border-tint: rgba(255, 255, 255, 0.12);
+  --border-tint: rgba(255, 255, 255, 0.14);
 }
 
 /* Reset box model and spacing across elements. */
-* {
+*,
+*::before,
+*::after {
   box-sizing: border-box;
   margin: 0;
   padding: 0;
@@ -16,6 +18,7 @@
 
 /* Full-viewport centered kiosk canvas with smooth ambient color transitions. */
 body {
+  position: relative;
   background: radial-gradient(circle at 22% 50%, var(--bg-glow), transparent 58%), var(--bg-base);
   color: #f3f4f6;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
@@ -24,31 +27,65 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow-x: hidden;
-  padding: 24px;
+  overflow: hidden;
+  padding: 28px;
   transition: background 1.2s ease;
 }
 
-/* Main now-playing container with translucent glass surface and tinted border. */
+/* Full-bleed blurred album artwork layer behind the kiosk stage. */
+.backdrop {
+  position: fixed;
+  inset: -56px;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.9s ease;
+}
+
+.backdrop.active {
+  opacity: 1;
+}
+
+.backdrop img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scale(1.18);
+  filter: blur(56px) saturate(1.25);
+  opacity: 0.72;
+}
+
+/* Dark scrim ensures readable typography over bright or high-contrast artwork. */
+.backdrop-scrim {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(circle at 28% 50%, rgba(11, 12, 14, 0.14), rgba(11, 12, 14, 0.56) 75%), rgba(11, 12, 14, 0.28);
+}
+
+/* Main now-playing container positioned above the blurred backdrop. */
 .card {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
-  gap: 48px;
-  max-width: 1100px;
+  gap: 52px;
+  max-width: 1120px;
   width: 100%;
-  padding: 40px;
+  padding: 36px 40px;
   border-radius: 24px;
-  background: rgba(17, 19, 24, 0.68);
+  background: rgba(17, 19, 24, 0.52);
   border: 1px solid var(--border-tint);
-  backdrop-filter: blur(12px);
+  backdrop-filter: blur(16px);
+  box-shadow: 0 28px 80px rgba(0, 0, 0, 0.45);
   transition: border-color 1.2s ease;
 }
 
 /* Square cover artwork frame; flex-shrink: 0 preserves proportions in row layout. */
 .art {
-  width: 340px;
-  height: 340px;
-  border-radius: 16px;
+  width: 350px;
+  height: 350px;
+  border-radius: 18px;
   background: #17191e;
   object-fit: cover;
   box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
@@ -57,9 +94,9 @@ body {
 
 /* Fallback box when no cover art is available or image loading fails. */
 .art-placeholder {
-  width: 340px;
-  height: 340px;
-  border-radius: 16px;
+  width: 350px;
+  height: 350px;
+  border-radius: 18px;
   background: #17191e;
   border: 1px solid #262a33;
   display: flex;
@@ -89,28 +126,32 @@ body {
 
 /* Primary track title hierarchy. */
 .title {
-  font-size: 3rem;
+  font-size: 3.1rem;
   font-weight: 700;
-  line-height: 1.15;
+  line-height: 1.12;
   margin-bottom: 14px;
+  text-shadow: 0 2px 16px rgba(0, 0, 0, 0.35);
   word-wrap: break-word;
 }
 
 .artist {
-  font-size: 1.8rem;
+  font-size: 1.85rem;
   color: #e5e7eb;
   margin-bottom: 10px;
+  text-shadow: 0 2px 12px rgba(0, 0, 0, 0.3);
   word-wrap: break-word;
 }
 
 .album {
   font-size: 1.25rem;
-  color: #9ca3af;
+  color: #cbd5e1;
   word-wrap: break-word;
 }
 
 /* Standby state shown when no vinyl playback is gated active. */
 .idle {
+  position: relative;
+  z-index: 1;
   text-align: center;
   color: #6b7280;
   padding: 16px;
@@ -133,6 +174,10 @@ body {
 @media (max-width: 768px) {
   body {
     padding: 16px;
+  }
+
+  .backdrop img {
+    filter: blur(42px) saturate(1.2);
   }
 
   .card {
