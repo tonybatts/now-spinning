@@ -1,4 +1,4 @@
-/* Universal reset (must be *, not -) so padding/borders stay inside element widths. */
+/* Universal reset */
 * {
   box-sizing: border-box;
   margin: 0;
@@ -6,30 +6,24 @@
 }
 
 :root {
-  /* Surfaces & borders */
   --bg-page: #0b0c0e;
   --bg-panel: #14171d;
   --bg-control-active: #1f2937;
   --border-subtle: #242934;
   --border-control: #262b36;
 
-  /* Text */
   --text-primary: #f3f4f6;
   --text-muted: #9ca3af;
   --text-placeholder: #6b7280;
   --text-link: #93c5fd;
 
-  /* Gate & meter accents */
   --accent-open: #34d399;
   --accent-below: #60a5fa;
   --accent-warn: #fbbf24;
+  --accent-error: #f87171;
 
-  /* Layout & sizing */
   --max-width: 480px;
-  --stack-gap: 10px;
-  --radius-panel: 16px;
-  --radius-tile: 12px;
-  --art-active-size: min(100%, 200px);
+  --stack-gap: 8px;
 }
 
 /* Lock viewport to mobile screen height and respect iOS safe areas. */
@@ -40,8 +34,8 @@ body {
   height: 100dvh;
   overflow: hidden;
   overscroll-behavior: none;
-  padding: calc(14px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
-    calc(14px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
+  padding: calc(12px + env(safe-area-inset-top)) calc(16px + env(safe-area-inset-right))
+    calc(12px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left));
   display: flex;
   justify-content: center;
 }
@@ -50,6 +44,7 @@ body {
   width: 100%;
   max-width: var(--max-width);
   height: 100%;
+  min-height: 0;
   display: flex;
   flex-direction: column;
   gap: var(--stack-gap);
@@ -58,8 +53,8 @@ body {
 .panel {
   background: var(--bg-panel);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-panel);
-  padding: 14px 16px;
+  border-radius: 16px;
+  padding: 10px 14px;
 }
 
 .meter-panel {
@@ -67,16 +62,15 @@ body {
 }
 
 .eyebrow {
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--text-muted);
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }
 
-/* tabular-nums keeps digits from shifting horizontally as RMS updates every 500ms. */
 .rms-readout {
-  font-size: 2.2rem;
+  font-size: 2rem;
   font-weight: 700;
   line-height: 1.05;
   font-variant-numeric: tabular-nums;
@@ -86,20 +80,20 @@ body {
   display: flex;
   justify-content: space-between;
   gap: 8px;
-  font-size: 0.85rem;
+  font-size: 0.78rem;
   color: var(--text-muted);
-  margin-top: 8px;
+  margin-top: 6px;
   font-variant-numeric: tabular-nums;
 }
 
 .bar-track {
   position: relative;
-  height: 20px;
+  height: 16px;
   background: var(--bg-page);
   border-radius: 999px;
   overflow: hidden;
   border: 1px solid var(--border-control);
-  margin-top: 12px;
+  margin-top: 8px;
 }
 
 .bar-fill {
@@ -115,7 +109,6 @@ body {
   background: var(--accent-below);
 }
 
-/* Positioned dynamically via JS to match the configured silence RMS threshold. */
 .thresh-line {
   position: absolute;
   top: 0;
@@ -124,6 +117,7 @@ body {
   background: var(--accent-warn);
 }
 
+/* Audio gate state and last update. */
 .status-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -131,18 +125,27 @@ body {
   flex: 0 0 auto;
 }
 
+.status-grid .panel {
+  min-width: 0;
+}
+
+/* Retain legacy JS targets without displaying the removed tiles. */
+.legacy-state {
+  display: none;
+}
+
 .kv-label {
-  font-size: 0.72rem;
+  font-size: 0.68rem;
   text-transform: uppercase;
   letter-spacing: 0.1em;
   color: var(--text-muted);
-  margin-bottom: 4px;
+  margin-bottom: 3px;
 }
 
 .kv-val {
-  font-size: 1rem;
+  font-size: 0.95rem;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.2;
   font-variant-numeric: tabular-nums;
 }
 
@@ -160,20 +163,231 @@ body {
 
 .kv-sub {
   color: var(--text-muted);
-  font-size: 0.78rem;
+  font-size: 0.72rem;
   margin-top: 3px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* min-height: 0 allows inner flex/scroll containers to shrink inside 100dvh. */
-.match-panel {
+/* Audio diagnostics. */
+.diagnostics-panel {
+  flex: 0 0 auto;
+  min-width: 0;
+  padding: 9px 12px;
+}
+
+.diagnostics-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.diagnostics-heading .eyebrow {
+  margin-bottom: 0;
+}
+
+.peak-readout-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.peak-readout-row .kv-label {
+  margin-bottom: 2px;
+}
+
+.peak-readout-row .kv-val {
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.peak-scale-label {
+  color: var(--text-placeholder);
+  font-size: 0.66rem;
+  padding-bottom: 2px;
+  white-space: nowrap;
+}
+
+.peak-bar-track {
+  height: 7px;
+  background: var(--bg-page);
+  border: 1px solid var(--border-control);
+  border-radius: 999px;
+  overflow: hidden;
+  margin-top: 5px;
+}
+
+.peak-bar-fill {
+  height: 100%;
+  width: 0%;
+  background: var(--accent-open);
+  border-radius: inherit;
+  transition:
+    width 0.2s ease,
+    background 0.2s ease;
+}
+
+.peak-bar-fill.clipping {
+  background: var(--accent-error);
+}
+
+.clipping-indicator,
+.shazam-status {
+  flex: 0 0 auto;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-radius: 999px;
+  padding: 3px 8px;
+  background: var(--bg-page);
+  border: 1px solid var(--border-control);
+}
+
+.clipping-indicator.normal {
+  color: var(--accent-open);
+}
+
+.clipping-indicator.warning {
+  color: var(--accent-error);
+  border-color: rgba(248, 113, 113, 0.4);
+}
+
+/* Shazam recognition status and history. */
+.shazam-status.waiting {
+  color: var(--text-muted);
+}
+
+.shazam-status.recognizing {
+  color: var(--accent-below);
+}
+
+.shazam-status.matched {
+  color: var(--accent-open);
+}
+
+.shazam-status.unmatched {
+  color: var(--accent-warn);
+}
+
+.shazam-status.error,
+.shazam-status.rate_limited {
+  color: var(--accent-error);
+}
+
+.clipping-indicator.muted {
+  color: var(--text-muted);
+  border-color: var(--border-control);
+}
+
+.shazam-sub {
+  margin-top: 5px;
+}
+
+.shazam-last-match {
+  margin-top: 2px;
+  color: var(--text-placeholder);
+}
+
+.shazam-history-heading {
+  color: var(--text-muted);
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  margin-top: 7px;
+  margin-bottom: 3px;
+}
+
+.shazam-history {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 76px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-control) transparent;
+}
+
+.shazam-history-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.shazam-history-details {
   flex: 1 1 auto;
+  min-width: 0;
+}
+
+.shazam-history-title {
+  color: var(--text-primary);
+  font-size: 0.72rem;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shazam-history-subtitle {
+  color: var(--text-placeholder);
+  font-size: 0.64rem;
+  line-height: 1.2;
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.shazam-history-status {
+  flex: 0 0 auto;
+  font-size: 0.58rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.shazam-history-status.matched {
+  color: var(--accent-open);
+}
+
+.shazam-history-status.unmatched {
+  color: var(--accent-warn);
+}
+
+.shazam-history-status.error,
+.shazam-history-status.rate_limited {
+  color: var(--accent-error);
+}
+
+.shazam-history-status.waiting,
+.shazam-history-status.recognizing {
+  color: var(--text-muted);
+}
+
+.shazam-history-empty {
+  color: var(--text-placeholder);
+  font-size: 0.7rem;
+  padding: 4px 0;
+}
+
+/* Current match gets all remaining vertical space. */
+.match-panel {
+  flex: 1 1 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: 10px;
 }
 
 .match-top {
@@ -182,6 +396,10 @@ body {
   align-items: center;
   gap: 8px;
   flex: 0 0 auto;
+}
+
+.match-top .eyebrow {
+  margin-bottom: 0;
 }
 
 .seg-toggle {
@@ -196,7 +414,7 @@ body {
   border: none;
   background: transparent;
   color: var(--text-muted);
-  font-size: 0.74rem;
+  font-size: 0.72rem;
   font-weight: 600;
   padding: 4px 10px;
   border-radius: 8px;
@@ -208,40 +426,32 @@ body {
   color: var(--text-primary);
 }
 
-/* Default stacked layout for active matches; overridden by .idle when no track is active. */
+/*
+ * Artwork and track information sit side by side.
+ * The artwork stays square and cannot collapse into a thin strip.
+ */
 .match-art-row {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
+  flex-direction: row;
+  justify-content: flex-start;
   align-items: center;
-  text-align: center;
-  gap: 12px;
+  gap: 14px;
   min-height: 0;
   flex: 1 1 auto;
 }
 
-/* Compact horizontal row when idle so the meter stays scannable without empty space. */
-.match-art-row.idle {
-  flex-direction: row;
-  justify-content: flex-start;
-  align-items: center;
-  text-align: left;
-  gap: 14px;
-}
-
 .meter-art,
 .meter-art-placeholder {
-  border-radius: var(--radius-tile);
-  flex-shrink: 0;
+  flex: 0 0 auto;
+  width: clamp(100px, 34vw, 160px);
+  aspect-ratio: 1 / 1;
+  border-radius: 12px;
 }
 
-/* Active track cover art: centered and scaled up to 200px while staying within height. */
 .meter-art {
-  width: var(--art-active-size);
   max-height: 100%;
-  aspect-ratio: 1 / 1;
   object-fit: cover;
-  background: var(--bg-panel);
+  background: var(--bg-page);
   display: none;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
@@ -251,34 +461,28 @@ body {
 }
 
 .meter-art-placeholder {
-  width: 68px;
-  height: 68px;
+  width: 72px;
   background: var(--bg-page);
   border: 1px solid var(--border-control);
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--text-placeholder);
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
 
 .match-meta {
   min-width: 0;
-  width: 100%;
-  flex: 0 1 auto;
-}
-
-.match-art-row.idle .match-meta {
   flex: 1 1 auto;
 }
 
 .track-title {
-  font-size: 1.22rem;
+  font-size: 1.18rem;
   font-weight: 700;
   line-height: 1.22;
-  margin-bottom: 3px;
+  margin-bottom: 4px;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -287,25 +491,15 @@ body {
 
 .track-sub {
   color: var(--text-muted);
-  font-size: 0.9rem;
+  font-size: 0.86rem;
   line-height: 1.32;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
-.match-art-row.idle .track-title {
-  font-size: 1.08rem;
-  -webkit-line-clamp: 1;
-}
-
-.match-art-row.idle .track-sub {
-  font-size: 0.85rem;
-  -webkit-line-clamp: 1;
-}
-
-/* Scrollable lyrics pane toggled via the Art | Lyrics segmented control. */
+/* Lyrics remain independently scrollable. */
 .meter-lyrics-box {
   flex: 1 1 auto;
   min-height: 0;
@@ -336,7 +530,77 @@ body {
 a.back-link {
   color: var(--text-link);
   text-decoration: none;
-  font-size: 0.85rem;
+  font-size: 0.8rem;
   align-self: flex-start;
   flex: 0 0 auto;
+}
+
+/* Shorter displays: compress diagnostics to protect the artwork area. */
+@media (max-height: 740px) {
+  :root {
+    --stack-gap: 6px;
+  }
+
+  body {
+    padding-top: calc(8px + env(safe-area-inset-top));
+    padding-bottom: calc(8px + env(safe-area-inset-bottom));
+  }
+
+  .panel {
+    padding: 8px 11px;
+  }
+
+  .diagnostics-panel {
+    padding: 7px 10px;
+  }
+
+  .rms-readout {
+    font-size: 1.8rem;
+  }
+
+  .bar-track {
+    height: 13px;
+    margin-top: 6px;
+  }
+
+  .meta-row {
+    margin-top: 5px;
+    font-size: 0.72rem;
+  }
+
+  .shazam-history {
+    max-height: 52px;
+  }
+
+  .match-panel {
+    gap: 7px;
+  }
+
+  .meter-art {
+    width: clamp(88px, 30vw, 140px);
+  }
+
+  .meter-art-placeholder {
+    width: 60px;
+  }
+}
+
+/* Very short screens: keep the match visible and reduce history height. */
+@media (max-height: 620px) {
+  .shazam-history {
+    max-height: 32px;
+  }
+
+  .shazam-history-heading {
+    margin-top: 4px;
+  }
+
+  .diagnostics-panel {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  .meter-art {
+    width: clamp(76px, 26vw, 112px);
+  }
 }

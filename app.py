@@ -82,32 +82,34 @@ def load_template(filename: str, replacements: Optional[Dict[str, str]] = None) 
     return html
 
 
-def analyze_pcm_s16le(pcm_bytes: bytes) -> Tuple[float, int, bool]:
-    """Compute (rms, peak_sample, clipped) for 16-bit signed little-endian PCM."""
+def analyze_pcm_s16le(pcm_bytes: bytes) -> Tuple[float, int, int]:
+    """Compute (rms, peak_sample, clipped_sample_count) for S16_LE PCM."""
     usable_bytes = len(pcm_bytes) - (len(pcm_bytes) % 2)
     sample_count = usable_bytes // 2
     if sample_count == 0:
-        return 0.0, 0, False
+        return 0.0, 0, 0
 
-    # Use array('h') instead of dynamic struct.unpack format strings on every 250ms chunk.
     samples = array("h")
     samples.frombytes(pcm_bytes[:usable_bytes])
     if samples.itemsize != 2:
-        return 0.0, 0, False
+        return 0.0, 0, 0
 
     sum_squares = 0
     peak_amplitude = 0
-    is_clipped = False
+    clipped_samples = 0
+
     for sample in samples:
         sum_squares += sample * sample
+
         abs_sample = -sample if sample < 0 else sample
         if abs_sample > peak_amplitude:
             peak_amplitude = abs_sample
+
         if sample <= -32768 or sample >= 32767:
-            is_clipped = True
+            clipped_samples += 1
 
     rms = math.sqrt(sum_squares / sample_count)
-    return rms, peak_amplitude, is_clipped
+    return rms, peak_amplitude, clipped_samples
 
 
 def pcm_to_wav_bytes(
@@ -125,8 +127,11 @@ def pcm_to_wav_bytes(
 
 def parse_shazam_result(result: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Extract normalized track metadata from a Shazam response payload."""
+    if not isinstance(result, dict):
+        return None
+
     track = result.get("track")
-    if not track:
+    if not isinstance(track, dict):
         return None
 
     # Shazam payloads expose artist in 'subtitle' and album inside a 'SONG' metadata section.
@@ -136,14 +141,32 @@ def parse_shazam_result(result: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return None
 
     images = track.get("images") or {}
+    if not isinstance(images, dict):
+        images = {}
+
     cover_url = images.get("coverart") or images.get("background") or ""
 
     album = ""
-    for section in track.get("sections") or []:
-        if section.get("type") == "SONG":
-            for meta in section.get("metadata") or []:
-                if (meta.get("title") or "").lower() == "album":
-                    album = meta.get("text") or ""
+    sections = track.get("sections") or []
+    if isinstance(sections, list):
+        for section in sections:
+            if not isinstance(section, dict):
+                continue
+
+            if section.get("type") == "SONG":
+                metadata = section.get("metadata") or []
+                if not isinstance(metadata, list):
+                    continue
+
+                for meta in metadata:
+                    if not isinstance(meta, dict):
+                        continue
+
+                    if (meta.get("title") or "").lower() == "album":
+                        album = meta.get("text") or ""
+                        break
+
+                if album:
                     break
 
     return {
@@ -253,12 +276,27 @@ class NowPlayingService:
             "rms": 0.0,
             "peak": 0,
             "clipped": False,
+            "peak_percent": 0.0,
+            "clipped_samples_5s": 0,
+            "clipping_detected": False,
+            "clipping_window_seconds": 5,
             "threshold": RMS_THRESHOLD,
             "updated_at": int(time.time()),
+            "shazam_status": "waiting",
+            "shazam_last_attempt": None,
+            "shazam_last_match": None,
+            "shazam_consecutive_unmatched": 0,
+            "shazam_last_result": None,
+            "shazam_history": [],
         }
 
         max_chunks = max(1, int(math.ceil((CLIP_SECONDS * 1000.0) / CHUNK_MS)))
         self._ring_buffer: Deque[bytes] = deque(maxlen=max_chunks)
+        audio_window_chunks = max(
+            1,
+            int(math.ceil(5000 / CHUNK_MS)),
+        )
+        self._audio_metrics: Deque[Tuple[int, int]] = deque(maxlen=audio_window_chunks)
         self._arecord_proc: Optional[asyncio.subprocess.Process] = None
         self._stderr_drain_task: Optional[asyncio.Task] = None
         self._recognize_task: Optional[asyncio.Task] = None
@@ -283,10 +321,54 @@ class NowPlayingService:
         return task
 
     def snapshot_state(self) -> Dict[str, Any]:
-        """Return a shallow copy of state with a copied lyrics list for safe JSON output."""
+        """Return a safe copy of state for JSON output."""
+
         snapshot = dict(self.state)
         snapshot["lyrics"] = list(self.state.get("lyrics") or [])
+
+        snapshot["shazam_history"] = [
+            dict(item) for item in self.state.get("shazam_history", [])
+        ]
+
+        last_result = self.state.get("shazam_last_result")
+        snapshot["shazam_last_result"] = dict(last_result) if last_result else None
+
         return snapshot
+
+    def _record_shazam_result(
+        self,
+        status: str,
+        duration_ms: int,
+        title: str = "",
+        artist: str = "",
+        error: str = "",
+    ) -> None:
+        """Record a completed Shazam attempt for the meter diagnostics."""
+
+        now = int(time.time())
+
+        result = {
+            "timestamp": now,
+            "status": status,
+            "duration_ms": duration_ms,
+            "title": title,
+            "artist": artist,
+            "error": error[:160] if error else "",
+        }
+
+        self.state["shazam_status"] = status
+        self.state["shazam_last_result"] = result
+
+        if status == "matched":
+            self.state["shazam_last_match"] = now
+            self.state["shazam_consecutive_unmatched"] = 0
+
+        elif status == "unmatched":
+            self.state["shazam_consecutive_unmatched"] += 1
+
+        history = self.state["shazam_history"]
+        history.insert(0, result)
+        del history[10:]
 
     def _clear_track_metadata(self) -> None:
         """Reset matched track fields without changing the playback gate state."""
@@ -306,12 +388,11 @@ class NowPlayingService:
         self.state["gate_state"] = "below_threshold"
         self._clear_track_metadata()
         self.state["rms"] = round(rms, 1)
-        self.state["peak"] = 0
-        self.state["clipped"] = False
         self.state["threshold"] = RMS_THRESHOLD
         self.state["updated_at"] = int(time.time())
         self._had_track_gap = False
         self._last_recognition_at = 0.0
+        self.state["shazam_status"] = "waiting"
 
     async def _drain_stderr(self, stream: asyncio.StreamReader) -> None:
         """Drain arecord stderr continuously so ALSA messages don't stall pipe buffers."""
@@ -498,6 +579,13 @@ class NowPlayingService:
                 self.state.update(parsed)
                 self._has_match = True
 
+                self._record_shazam_result(
+                    status="matched",
+                    duration_ms=int(elapsed_s * 1000),
+                    title=parsed["title"],
+                    artist=parsed["artist"],
+                )
+
                 print(
                     f"[shazam-match] #{attempt_id} "
                     f"{parsed['artist']} — {parsed['title']} "
@@ -530,6 +618,11 @@ class NowPlayingService:
 
                 self.state["updated_at"] = int(time.time())
 
+                self._record_shazam_result(
+                    status="unmatched",
+                    duration_ms=int(elapsed_s * 1000),
+                )
+
                 print(
                     f"[shazam-unmatched] #{attempt_id} "
                     f"no track found "
@@ -552,6 +645,13 @@ class NowPlayingService:
 
         except Exception as exc:
             elapsed_s = time.monotonic() - started_at
+
+            if self.state["playing"]:
+                self._record_shazam_result(
+                    status="error",
+                    duration_ms=int(elapsed_s * 1000),
+                    error=f"{type(exc).__name__}: {exc}",
+                )
 
             print(
                 f"[shazam-error] #{attempt_id} "
@@ -600,6 +700,10 @@ class NowPlayingService:
         self._had_track_gap = False
         task = asyncio.create_task(self._recognize_from_buffer(wav_bytes, rms, had_gap))
         self._recognize_task = task
+
+        self.state["shazam_status"] = "recognizing"
+        self.state["shazam_last_attempt"] = int(time.time())
+
         task.add_done_callback(
             lambda t: (
                 setattr(self, "_recognize_task", None)
@@ -618,6 +722,17 @@ class NowPlayingService:
             try:
                 stdout = await self._start_arecord()
                 self._ring_buffer.clear()
+                self._audio_metrics.clear()
+
+                # Reset audio diagnostics after reconnect so the meter doesn't
+                # temporarily display stale values from the previous stream.
+                self.state["peak"] = 0
+                self.state["peak_percent"] = 0.0
+                self.state["clipped"] = False
+                self.state["clipped_samples_5s"] = 0
+                self.state["clipping_detected"] = False
+                self.state["rms"] = 0.0
+
                 self.state["threshold"] = RMS_THRESHOLD
                 print(
                     f"[audio] streaming {ALSA_DEVICE} ({SAMPLE_RATE}Hz, {CHANNELS}ch, {CHUNK_MS}ms chunks)"
@@ -629,10 +744,31 @@ class NowPlayingService:
                     chunk = await stdout.readexactly(chunk_bytes)
                     self._ring_buffer.append(chunk)
                     now = time.monotonic()
-                    rms, peak, clipped = analyze_pcm_s16le(chunk)
+
+                    rms, peak, clipped_samples = analyze_pcm_s16le(chunk)
+
+                    self._audio_metrics.append((peak, clipped_samples))
+
+                    rolling_clipped_samples = sum(
+                        item[1] for item in self._audio_metrics
+                    )
+
                     self.state["rms"] = round(rms, 1)
+
+                    # Peak for the latest 250ms chunk.
                     self.state["peak"] = peak
-                    self.state["clipped"] = clipped
+                    self.state["peak_percent"] = round(
+                        (peak / 32768.0) * 100.0,
+                        1,
+                    )
+
+                    # Preserve the existing instantaneous clipping field.
+                    self.state["clipped"] = clipped_samples > 0
+
+                    # Rolling five-second clipping diagnostics.
+                    self.state["clipped_samples_5s"] = rolling_clipped_samples
+                    self.state["clipping_detected"] = rolling_clipped_samples > 0
+
                     self.state["threshold"] = RMS_THRESHOLD
 
                     if rms >= RMS_THRESHOLD:
