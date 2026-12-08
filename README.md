@@ -1,8 +1,8 @@
 # NowSpinning
 
-A self-hosted, Raspberry Pi-powered now-playing display for vinyl records. It listens to your turntable's audio output, automatically identifies what's playing using ShazamIO, and displays track information, album artwork, and lyrics on a dedicated kiosk display.
+A self-hosted, Raspberry Pi-powered now-playing display for vinyl records. It listens to your turntable's audio output, identifies tracks using ShazamIO, and displays track information, album artwork, and lyrics on a dedicated kiosk display.
 
-Built with Python, ALSA, ShazamIO, and aiohttp, NowSpinning turns a Raspberry Pi and a small USB audio interface into a dedicated companion for your turntable.
+Built with Python, ALSA, ShazamIO, and aiohttp.
 
 ## Interface Preview
 
@@ -18,234 +18,430 @@ Built with Python, ALSA, ShazamIO, and aiohttp, NowSpinning turns a Raspberry Pi
 ## Features
 
 - **Automatic Track Recognition:** Identifies vinyl records using ShazamIO.
-- **Live Now Playing Display:** Shows track title, artist, album, and cover artwork.
-- **Audio Signal Detection:** Uses RMS-based audio gating to detect when vinyl playback starts and stops.
-- **Lyrics Display:** Retrieves and displays lyrics when available.
-- **Audio Diagnostics:** Provides a live RMS meter and gate-state visualization at `/meter`.
-- **Raspberry Pi Kiosk:** Runs automatically on boot in a fullscreen Chromium display.
-- **Remote Access:** Access the now-playing interface and diagnostics from other devices on your local network.
+- **Now Playing Display:** Shows track title, artist, album, and cover artwork.
+- **Audio Detection:** Uses RMS-based audio gating to detect playback.
+- **Lyrics:** Displays lyrics when available.
+- **Audio Diagnostics:** Live RMS meter and gate-state visualization at `/meter`.
+- **Raspberry Pi Kiosk:** Automatically launches a fullscreen Chromium display on boot.
+- **Remote Access:** View the interface from other devices on your local network.
 
 ## Hardware Requirements
 
-- Raspberry Pi 3B+ (or compatible Raspberry Pi)
-- microSD card with sufficient storage
+- Raspberry Pi 3B+ (or compatible)
+- microSD card
 - USB audio capture interface with line-level input
 - Turntable or audio receiver with line-level output
-- HDMI display for the kiosk interface
+- HDMI display
 - Network connection for ShazamIO recognition
 
-## System Overview & Architecture
-
-- **Host & OS Image:** Raspberry Pi 3B+ running Raspberry Pi OS with Desktop (32-bit `armv7l`, Debian 13 Trixie) under `systemd` (`vinyl-now-playing.service`), with project code in `~/vinyl-now-playing` and Python dependencies in `.venv/`. Python `3.13.5` on `armv7l` is the tested runtime environment rather than a strict patch-version lock.
-- **Audio Capture & RMS Gating:** Captures line-level audio via ALSA `arecord` (`VINYL_ALSA_DEVICE`, default `plughw:2,0`) and gates recognition using RMS signal levels against `VINYL_RMS_THRESHOLD` (default `150.0`), using start-hold / active / idle-hold states rather than external AVR Telnet polling.
-- **Track Recognition & Backend:** Captures audio clips (`VINYL_CLIP_SECONDS`, default `6.0`) when gated active, identifies tracks using `shazamio`, and serves the web UI and `/api/now-playing` via `aiohttp` (`VINYL_HOST` defaults to `0.0.0.0`, `VINYL_PORT` defaults to `8080`).
-- **Web UI & `/meter` Diagnostics:** Serves the main kiosk display at `/`, a diagnostic level meter and gate view at `/meter`, and static frontend assets from `/static/` (`static/kiosk.js`, `static/meter.css`, and `static/meter.js`).
-- **Kiosk Display & Remote Access:** Runs a Wayland session via `labwc` and launches Chromium in kiosk mode pointing to `http://127.0.0.1:8080`, with GNOME Keyring suppressed (`--password-store=basic` and optional `~/.config/autostart/` `.desktop` overrides) and the pointer moved off-screen with `wlrctl`. Because `VINYL_HOST` defaults to `0.0.0.0`, `/meter` or `/` can also be opened from another device on your LAN via `http://<PI_IP_ADDRESS>:8080`.
-
-### Signal & Application Flow
+## Architecture
 
 ```mermaid
 flowchart LR
-    TT[Turntable / Line-Level Input] --> USB[USB Audio Capture Interface]
+    TT[Turntable / Line-Level Input] --> USB[USB Audio Interface]
     USB --> ALSA[ALSA / arecord]
-    ALSA --> GATE[RMS Gating & Clip Buffer]
-    GATE --> SHAZAMIO[shazamio Recognition]
-    SHAZAMIO --> API[aiohttp Backend :8080 /api/now-playing]
-    API --> KIOSK[Main Kiosk / - kiosk.js]
-    API --> METER[Diagnostics /meter - meter.js]
+    ALSA --> GATE[RMS Audio Gating]
+    GATE --> SHAZAMIO[ShazamIO Recognition]
+    SHAZAMIO --> API[aiohttp Backend]
+    API --> KIOSK[Now Playing Display]
+    API --> METER[Audio Diagnostics]
 ```
 
-## File & Directory Locations & Deployment Ownership
+The application captures audio through ALSA, monitors signal levels using RMS gating, and periodically sends audio clips to ShazamIO for recognition.
 
-Repository reference files live in `deploy/` and should stay in sync with installed system files when deployment configuration changes:
+An aiohttp server provides the web interface and JSON API. The Raspberry Pi runs Chromium in kiosk mode, while other devices can access the interface over the local network.
 
-- `app.py` — Main Python service (`aiohttp` server for `/`, `/meter`, `/api/now-playing`, and `/static/`, `arecord` line-level capture, RMS audio gating, and `shazamio` recognition).
-- `requirements.txt` — Pinned Python dependencies installed into `.venv/`.
-- `static/` — Static frontend assets served at `/static/` (`kiosk.js` for the main kiosk display; `meter.css` and `meter.js` for `/meter` polling, gate diagnostics, cover art, and incremental lyrics updates).
-- `deploy/vinyl-now-playing.service` — Repository reference copy of `/etc/systemd/system/vinyl-now-playing.service`.
-- `deploy/labwc-autostart` — Repository reference copy of `~/.config/labwc/autostart`.
-- `.venv/` — Python virtual environment used by `vinyl-now-playing.service`.
-- `/etc/systemd/system/vinyl-now-playing.service` — Installed `systemd` unit file managing background execution and boot startup.
-- `/etc/systemd/system/vinyl-now-playing.service.d/override.conf` — Installed `systemd` drop-in overrides for `VINYL_*` environment variables.
-- `~/.config/labwc/autostart` — Installed Wayland autostart script launching Chromium in kiosk mode and moving the cursor off-screen via `wlrctl`.
-- `~/.config/autostart/` — Optional autostart `.desktop` overrides suppressing GNOME Keyring prompts.
+## Installation & Setup
 
-## API Reference
+The following instructions describe my tested setup:
 
-- `GET /` — Main Now Playing kiosk interface (`kiosk.js`).
-- `GET /meter` — Diagnostic audio level meter, gate state, artwork, and lyrics view (`meter.css`, `meter.js`).
-- `GET /static/*` — Static frontend assets (`kiosk.js`, `meter.css`, `meter.js`).
-- `GET /api/now-playing` — JSON payload polled by the kiosk and meter frontends:
-  - `playing` — Boolean indicating whether a track is currently active/displayed.
-  - `title` — Matched track title (or empty/null when idle).
-  - `artist` — Matched artist name.
-  - `album` — Matched album name.
-  - `cover_url` — Cover artwork URL for the matched release.
-  - `rms` — Current numeric RMS audio level from line-level capture.
-  - `threshold` — Active RMS threshold used for audio gating.
-  - `gate_state` — Current audio gating state (for example, `below_threshold`, `start_hold`, or `active`).
-  - `lyrics` — Lyric lines for the current match when available.
-  - `updated_at` — Unix epoch timestamp (in seconds) of the last state update.
+- Raspberry Pi 3B+
+- Raspberry Pi OS with Desktop (32-bit, Debian 13 Trixie)
+- Python 3.13.5 (`armv7l`)
+- Username: `pi`
 
-## Step-by-Step Setup (From Scratch)
+These instructions assume a fresh Raspberry Pi installation. No prior Python or Linux experience is required.
 
-### 1. Download & Flash Raspberry Pi OS
+### 1. Install Raspberry Pi OS
 
-1. Download Raspberry Pi Imager from [https://www.raspberrypi.com/software/](https://www.raspberrypi.com/software/).
-2. Select Device: Raspberry Pi 3.
-3. Select OS: Raspberry Pi OS (other) -> Raspberry Pi OS (32-bit) with Desktop (Debian 13 Trixie, `armv7l`).
-4. In OS Customization (Edit Settings):
-   - Set username to `pi` (matching `/home/pi` and `User=pi` in the service unit) and set a password.
-   - Set hostname (for example, `NowSpinning.local` or `NowSpinning`).
-   - Configure Wi-Fi and system timezone.
-   - Enable SSH.
-5. Flash the image to the microSD card, insert it into the Raspberry Pi 3B+, connect the line-level audio input and HDMI display, and power on.
+Start by downloading and installing [Raspberry Pi Imager](https://www.raspberrypi.com/software/) on your computer.
 
-### 2. Update the System & Install Required OS Packages
+Insert your microSD card and open Raspberry Pi Imager.
 
-1. SSH into the Pi as `pi` using its hostname or local IP.
-2. Check your Python version and architecture (`3.13.5` on `armv7l` is the tested baseline):
-   ```bash
-   python3 --version
-   uname -m
-   ```
-3. Update `apt` packages and install Git, Python venv tools, ALSA utilities, Chromium, and `wlrctl` (used to move the Wayland mouse cursor off-screen):
-   ```bash
-   sudo apt update && sudo apt full-upgrade -y
-   sudo apt install -y git python3-venv python3-pip alsa-utils chromium wlrctl
-   ```
+Select the following:
 
-### 3. Verify Line-Level Audio Input & Capture Gain
+- **Device:** Raspberry Pi 3
+- **Operating System:** Raspberry Pi OS (other) → Raspberry Pi OS (32-bit) with Desktop
 
-1. List ALSA capture devices and check your USB capture interface card/device numbers (substitute your actual card and device numbers if they differ from `2,0`):
-   ```bash
-   arecord -l
-   ```
-2. Open ALSA mixer for the capture card (example uses card `2`), press `F4` for Capture controls, verify capture is unmuted/enabled and set gain to avoid clipping, then press `Esc` to exit:
-   ```bash
-   alsamixer -c 2
-   ```
-3. Record a quick test clip from the line-level input (example uses `plughw:2,0`) to confirm signal capture works:
-   ```bash
-   arecord -D plughw:2,0 -f S16_LE -r 44100 -c 1 -d 5 /tmp/test.wav && rm -f /tmp/test.wav
-   ```
+Before writing the image, open OS Customization (Edit Settings) and configure:
 
-### 4. Clone the Repository & Install Python Dependencies
+- **Username:** `pi`
+- **Password:** Choose a password for your Pi.
+- **Hostname:** `NowSpinning`
+- **Wireless LAN:** Configure your Wi-Fi network if using wireless.
+- **Locale Settings:** Set your timezone and keyboard layout.
+- **Remote Access:** Enable SSH.
 
-1. Clone the repository and enter the project directory:
-   ```bash
-   git clone https://github.com/tonybatts/now-spinning.git ~/vinyl-now-playing
-   cd ~/vinyl-now-playing
-   ```
-2. Create the virtual environment and install pinned dependencies:
-   ```bash
-   python3 -m venv .venv
-   source .venv/bin/activate
-   pip install --upgrade pip
-   pip install -r requirements.txt
-   ```
-3. Test running the server manually and confirm `[http://127.0.0.1:8080](http://127.0.0.1:8080)` (and `/meter`) responds:
-   ```bash
-   python -u app.py
-   ```
-   (Press `Ctrl + C` once confirmed.)
+The username is important because the included systemd service is configured to run under the `pi` account.
 
-### 5. Set Up the systemd Background Service
+Save your settings and flash the image to the microSD card.
 
-1. Copy the service file from `deploy/` to `/etc/systemd/system/vinyl-now-playing.service`:
-   ```bash
-   sudo cp /home/pi/vinyl-now-playing/deploy/vinyl-now-playing.service /etc/systemd/system/vinyl-now-playing.service
-   ```
-2. Enable and start the service:
-   ```bash
-   sudo systemctl daemon-reload
-   sudo systemctl enable --now vinyl-now-playing.service
-   systemctl status vinyl-now-playing.service --no-pager
-   ```
+Once flashing is complete:
 
-### 6. Configure Wayland Kiosk Mode (labwc + Chromium + Cursor Hiding)
+1. Insert the microSD card into your Raspberry Pi.
+2. Connect your USB audio interface.
+3. Connect your HDMI display.
+4. Connect your network cable if using Ethernet.
+5. Power on the Raspberry Pi.
 
-1. Ensure desktop auto-login to the Wayland (`labwc`) session is enabled in `sudo raspi-config` (`System Options` -> `Boot / Auto Login` -> `Desktop Autologin`).
-2. Copy `deploy/labwc-autostart` to `~/.config/labwc/autostart` so Chromium opens `[http://127.0.0.1:8080](http://127.0.0.1:8080)` in kiosk mode and `wlrctl` moves the pointer off-screen:
-   ```bash
-   mkdir -p ~/.config/labwc
-   cp /home/pi/vinyl-now-playing/deploy/labwc-autostart ~/.config/labwc/autostart
-   chmod +x ~/.config/labwc/autostart
-   ```
-3. Optionally suppress GNOME Keyring unlock popups on boot by overriding keyring autostart entries in `~/.config/autostart/` (skip if you rely on GNOME Keyring for other desktop apps):
-   ```bash
-   mkdir -p ~/.config/autostart
-   for f in /etc/xdg/autostart/gnome-keyring-*.desktop; do
-     [ -e "$f" ] && cp "$f" ~/.config/autostart/ && echo "Hidden=true" >> ~/.config/autostart/"$(basename "$f")"
-   done
-   ```
-4. Reboot the Pi to verify end-to-end auto-start:
-   ```bash
-   sudo reboot
-   ```
+You can complete the remaining steps directly on the Pi or connect remotely using SSH.
 
-## Updating an Existing Installation
+### 2. Connect to the Raspberry Pi
 
-From `~/vinyl-now-playing`:
+If you're connecting from another computer, open a terminal and connect using SSH:
 
-1. Pull the latest repository changes:
-   ```bash
-   git pull
-   ```
-2. Update Python dependencies if `requirements.txt` changed:
-   ```bash
-   source .venv/bin/activate
-   pip install -r requirements.txt
-   ```
-3. Sync installed system files if `deploy/vinyl-now-playing.service` or `deploy/labwc-autostart` changed (`systemd` drop-in overrides in `/etc/systemd/system/vinyl-now-playing.service.d/override.conf` are preserved when copying the base unit):
-   ```bash
-   sudo cp deploy/vinyl-now-playing.service /etc/systemd/system/vinyl-now-playing.service
-   cp deploy/labwc-autostart ~/.config/labwc/autostart
-   chmod +x ~/.config/labwc/autostart
-   ```
-4. Reload `systemd`, restart the service, and check status/logs:
-   ```bash
-   sudo systemctl daemon-reload
-   sudo systemctl restart vinyl-now-playing.service
-   systemctl status vinyl-now-playing.service --no-pager
-   journalctl -u vinyl-now-playing.service -n 50 --no-pager
-   ```
+```bash
+ssh pi@NowSpinning.local
+```
 
-## Operational Commands
+If the hostname doesn't resolve, use the Raspberry Pi's local IP address instead:
 
-- **Watch live full-line logs:**
-  ```bash
-  journalctl -u vinyl-now-playing.service -f -l -o short-precise
-  ```
-- **View recent logs without following:**
-  ```bash
-  journalctl -u vinyl-now-playing.service -n 40 -l --no-pager -o short-precise
-  ```
-- **Restart service or reload unit/override changes:**
-  ```bash
-  sudo systemctl daemon-reload
-  sudo systemctl restart vinyl-now-playing.service
-  ```
-- **Check service status and endpoints/assets:**
-  ```bash
-  systemctl status vinyl-now-playing.service --no-pager
-  systemctl is-active vinyl-now-playing.service
-  for path in / /meter /api/now-playing /static/kiosk.js /static/meter.js /static/meter.css; do
-    echo "Checking $path"
-    curl -s -o /dev/null -w "HTTP %{http_code} | %{content_type}\n" "http://127.0.0.1:8080$path"
-  done
-  ```
-- **Test line-level capture manually (stop the service first so the capture device is free):**
-  ```bash
-  sudo systemctl stop vinyl-now-playing.service
-  arecord -D plughw:2,0 -f S16_LE -r 44100 -c 1 -d 8 /tmp/clip8.wav
-  ls -lh /tmp/clip8.wav
-  sudo systemctl start vinyl-now-playing.service
-  ```
+```bash
+ssh pi@<PI_IP_ADDRESS>
+```
 
-## Configuration & Tuning
+Replace `<PI_IP_ADDRESS>` with your Raspberry Pi's actual IP address.
 
-Configure overrides via `sudo systemctl edit vinyl-now-playing.service` (`/etc/systemd/system/vinyl-now-playing.service.d/override.conf`) rather than editing the base unit file directly:
+Accept the connection prompt if this is your first connection, then enter the password you configured in Raspberry Pi Imager.
+
+Once connected, you're ready to install the required software.
+
+### 3. Update the System & Install Dependencies
+
+First, update the Raspberry Pi's operating system:
+
+```bash
+sudo apt update && sudo apt full-upgrade -y
+```
+
+Install the packages required by NowSpinning:
+
+```bash
+sudo apt install -y git python3-venv python3-pip alsa-utils chromium wlrctl
+```
+
+These packages provide:
+
+- **Git:** Downloads the NowSpinning project from GitHub.
+- **Python venv / pip:** Creates the Python environment and installs application dependencies.
+- **ALSA utilities:** Provides audio capture and mixer tools.
+- **Chromium:** Displays the NowSpinning interface in kiosk mode.
+- **wlrctl:** Allows the kiosk script to move the mouse cursor off-screen.
+
+Verify your Python version and system architecture:
+
+```bash
+python3 --version
+uname -m
+```
+
+The tested environment uses Python 3.13.5 on `armv7l`.
+
+### 4. Configure & Test Audio Input
+
+NowSpinning needs access to the audio output from your turntable or receiver.
+
+Connect your USB audio capture interface and identify its ALSA device.
+
+List available recording devices:
+
+```bash
+arecord -l
+```
+
+Look for your USB audio interface in the output. You'll see a card number and device number.
+
+For example:
+
+```text
+card 2: Device [USB Audio Device], device 0: USB Audio
+```
+
+In this example, the device is `plughw:2,0`.
+
+Your card number may be different depending on the connected hardware.
+
+#### Configure Capture Gain
+
+Open the ALSA mixer for your USB audio interface:
+
+```bash
+alsamixer -c 2
+```
+
+Replace `2` with your actual card number.
+
+Press `F4` to switch to capture controls.
+
+Verify that:
+- Audio capture is enabled.
+- The capture input isn't muted.
+- Capture gain is set to an appropriate level.
+
+Use the arrow keys to adjust levels. Avoid setting the gain so high that the audio clips or distorts.
+
+Press `Esc` to exit.
+
+#### Test Audio Capture
+
+Run the following command to record a short test clip:
+
+```bash
+arecord -D plughw:2,0 -f S16_LE -r 44100 -c 1 -d 5 /tmp/test.wav
+```
+
+Replace `plughw:2,0` with your actual audio device.
+
+This records five seconds of audio from your line-level input.
+
+If the command completes successfully, your Raspberry Pi is receiving audio.
+
+You can optionally listen to the recording or inspect it to verify that the signal is clean.
+
+### 5. Download NowSpinning & Install Python Dependencies
+
+Clone the repository into your home directory:
+
+```bash
+git clone https://github.com/tonybatts/now-spinning.git ~/vinyl-now-playing
+```
+
+Navigate into the project directory:
+
+```bash
+cd ~/vinyl-now-playing
+```
+
+Create a Python virtual environment:
+
+```bash
+python3 -m venv .venv
+```
+
+Activate the environment:
+
+```bash
+source .venv/bin/activate
+```
+
+Upgrade pip and install the project dependencies:
+
+```bash
+pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+The virtual environment keeps NowSpinning's Python dependencies isolated from the rest of the Raspberry Pi.
+
+#### Test the Application
+
+Before configuring automatic startup, verify that the application runs correctly.
+
+Start the server:
+
+```bash
+python -u app.py
+```
+
+Open a browser on the Raspberry Pi and visit:
+
+- Main interface: `http://127.0.0.1:8080`
+- Audio diagnostics: `http://127.0.0.1:8080/meter`
+
+You should see the NowSpinning interface and the audio diagnostics page.
+
+If everything loads correctly, return to the terminal and press `Ctrl+C` to stop the application.
+
+### 6. Configure the Background Service
+
+NowSpinning uses systemd to run the application automatically in the background whenever the Raspberry Pi starts.
+
+Copy the included service file into the systemd configuration directory:
+
+```bash
+sudo cp ~/vinyl-now-playing/deploy/vinyl-now-playing.service /etc/systemd/system/vinyl-now-playing.service
+```
+
+Tell systemd to reload its configuration:
+
+```bash
+sudo systemctl daemon-reload
+```
+
+Enable the service and start it immediately:
+
+```bash
+sudo systemctl enable --now vinyl-now-playing.service
+```
+
+Verify that the service is running:
+
+```bash
+systemctl status vinyl-now-playing.service --no-pager
+```
+
+You should see `Active: active (running)` in the output.
+
+If the service fails to start, check its logs:
+
+```bash
+journalctl -u vinyl-now-playing.service -n 50 --no-pager
+```
+
+### 7. Configure the Raspberry Pi Kiosk Display
+
+The final step is configuring the Raspberry Pi to automatically open NowSpinning in fullscreen mode when it boots.
+
+This uses the Raspberry Pi desktop's Wayland session, labwc, and Chromium.
+
+#### Enable Desktop Autologin
+
+Open the Raspberry Pi configuration utility:
+
+```bash
+sudo raspi-config
+```
+
+Navigate to:
+
+`System Options → Boot / Auto Login → Desktop Autologin`
+
+Select Desktop Autologin so the Raspberry Pi automatically enters its desktop session without requiring a login.
+
+Exit the configuration utility.
+
+#### Configure Kiosk Autostart
+
+The repository includes a `labwc-autostart` script that launches Chromium in kiosk mode and moves the mouse cursor off-screen.
+
+Create the labwc configuration directory:
+
+```bash
+mkdir -p ~/.config/labwc
+```
+
+Copy the included autostart script:
+
+```bash
+cp ~/vinyl-now-playing/deploy/labwc-autostart ~/.config/labwc/autostart
+```
+
+Make the script executable:
+
+```bash
+chmod +x ~/.config/labwc/autostart
+```
+
+The script automatically opens:
+
+`http://127.0.0.1:8080`
+
+in fullscreen Chromium when the desktop session starts.
+
+#### Optional: Suppress GNOME Keyring Prompts
+
+Depending on your Raspberry Pi OS configuration, GNOME Keyring may display unlock prompts during startup.
+
+If these appear on your kiosk display, you can suppress its autostart entries:
+
+```bash
+mkdir -p ~/.config/autostart
+
+for f in /etc/xdg/autostart/gnome-keyring-*.desktop; do
+  [ -e "$f" ] && cp "$f" ~/.config/autostart/ && \
+    echo "Hidden=true" >> ~/.config/autostart/"$(basename "$f")"
+done
+```
+
+This step is optional. Skip it if you rely on GNOME Keyring for other desktop applications.
+
+#### Reboot & Verify
+
+Everything should now be configured.
+
+Reboot the Raspberry Pi:
+
+```bash
+sudo reboot
+```
+
+After restarting, the Raspberry Pi should:
+
+1. Automatically log into the desktop.
+2. Start the NowSpinning background service.
+3. Launch Chromium in fullscreen kiosk mode.
+4. Display the NowSpinning interface.
+
+If everything is working, you're all set!
+
+You can also access the interface from another device on your local network using the Raspberry Pi's IP address:
+
+- `http://<PI_IP_ADDRESS>:8080`
+- `http://<PI_IP_ADDRESS>:8080/meter`
+
+## Updating
+
+To update an existing installation, connect to the Raspberry Pi and navigate to the project directory:
+
+```bash
+cd ~/vinyl-now-playing
+```
+
+Pull the latest changes:
+
+```bash
+git pull
+```
+
+If Python dependencies have changed, update them:
+
+```bash
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+If deployment files have changed, copy the updated versions:
+
+```bash
+sudo cp deploy/vinyl-now-playing.service /etc/systemd/system/
+cp deploy/labwc-autostart ~/.config/labwc/autostart
+chmod +x ~/.config/labwc/autostart
+```
+
+Reload systemd and restart the application:
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl restart vinyl-now-playing.service
+```
+
+Check the service status:
+
+```bash
+systemctl status vinyl-now-playing.service --no-pager
+```
+
+## Configuration
+
+Application settings can be configured through a systemd override rather than modifying the base service file.
+
+Open the override editor:
+
+```bash
+sudo systemctl edit vinyl-now-playing.service
+```
+
+Example configuration:
 
 ```ini
 [Service]
@@ -254,42 +450,79 @@ Environment="VINYL_CLIP_SECONDS=4.5"
 Environment="VINYL_TRACK_GAP_MIN_SPACING=6"
 ```
 
-Key environment variables in `app.py`:
+Save and exit the editor, then reload systemd and restart the service:
 
-- **`VINYL_HOST` / `VINYL_PORT` (defaults `0.0.0.0` / `8080`):** Bind address and port for the `aiohttp` server.
-- **`VINYL_ALSA_DEVICE` (default `plughw:2,0`):** ALSA capture device passed to `arecord`.
-- **`VINYL_RMS_THRESHOLD` (default `150.0`):** RMS signal level required to gate audio active.
-- **`VINYL_CLIP_SECONDS` (default `6.0`; `4.5` in active override):** Clip length analyzed for recognition.
-- **`VINYL_RESCAN_MATCHED_SECONDS` (default `7.0`; `8` in active override):** Rescan interval while a track is already matched.
-- **`VINYL_RETRY_UNMATCHED_SECONDS` (default `4.0`):** Retry delay when a clip does not match.
-- **`VINYL_TRACK_GAP_DIP_SECONDS` / `VINYL_TRACK_GAP_MIN_SPACING` (defaults `1.2` / `6.0`; `6` in active override):** Audio dip and spacing thresholds for detecting track gaps.
-- **`VINYL_START_HOLD_SECONDS` / `VINYL_IDLE_HOLD_SECONDS` (defaults `0.5` / `15.0`):** Hold timers for gating start and idle return.
+```bash
+sudo systemctl daemon-reload
+sudo systemctl restart vinyl-now-playing.service
+```
 
-### Network Security
+### Environment Variables
 
-The application defaults to listening on all interfaces (`0.0.0.0`) to
-allow remote access to the kiosk and meter from devices on the local LAN.
+| Variable | Default | Description |
+|---|---:|---|
+| `VINYL_HOST` | `0.0.0.0` | Server bind address |
+| `VINYL_PORT` | `8080` | Server port |
+| `VINYL_ALSA_DEVICE` | `plughw:2,0` | ALSA capture device |
+| `VINYL_RMS_THRESHOLD` | `150.0` | Audio detection threshold |
+| `VINYL_CLIP_SECONDS` | `6.0` | Audio clip length for recognition |
+| `VINYL_RESCAN_MATCHED_SECONDS` | `7.0` | Rescan interval for matched tracks |
+| `VINYL_RETRY_UNMATCHED_SECONDS` | `4.0` | Retry interval when no match is found |
+| `VINYL_TRACK_GAP_DIP_SECONDS` | `1.2` | Audio dip duration for track gap detection |
+| `VINYL_TRACK_GAP_MIN_SPACING` | `6.0` | Minimum spacing between track gap detections |
+| `VINYL_START_HOLD_SECONDS` | `0.5` | Delay before activating audio detection |
+| `VINYL_IDLE_HOLD_SECONDS` | `15.0` | Delay before returning to idle |
 
-Port `8080` should only be exposed to trusted networks. Do not forward
-this port directly to the public internet.
+### Network Access
 
-For additional isolation, restrict access using your router or host
-firewall, or configure `VINYL_HOST=127.0.0.1` if remote access is not
-required.
+By default, the application listens on all network interfaces (`0.0.0.0`) to allow access from other devices on your local network.
+
+Access the interface using your Raspberry Pi's IP address:
+
+- `http://<PI_IP_ADDRESS>:8080`
+- `http://<PI_IP_ADDRESS>:8080/meter`
+
+Only expose port `8080` to trusted networks. Do not forward it directly to the public internet.
 
 ## Troubleshooting
 
-- **No track recognition:** Confirm line-level input and capture gain in `alsamixer`, check `arecord -l` and `rms` / `gate_state` on `/meter`, verify `VINYL_RMS_THRESHOLD` matches your signal level, and check internet reachability for `shazamio`.
-- **Meter shows API Offline:** Verify `vinyl-now-playing.service` is active (`systemctl status vinyl-now-playing.service`), check `journalctl -u vinyl-now-playing.service -n 50 --no-pager` for Python or port-binding errors, and confirm `http://<PI_IP_ADDRESS>:8080` is reachable from your client device.
-- **Artwork doesn't appear or theme stays default:** Check that `cover_url` is populated in `/api/now-playing` and inspect the browser console for image load errors. If artwork loads visually (`<img>`) but dynamic canvas colors do not update, cross-origin artwork hosts without permissive CORS headers can block canvas pixel sampling (`getImageData`), falling back cleanly to the default theme.
-- **USB audio card indexing (`plughw:2,0`):** ALSA card numbers can shift after reboots or USB re-enumeration when multiple sound/USB devices are present. Run `arecord -l` to check the current card index and update `VINYL_ALSA_DEVICE` in your `systemd` override if needed.
-- **`[arecord] overrun!!!`:** Can appear right after boot or during CPU contention on a Raspberry Pi 3B+; check whether overruns repeat during steady playback and verify CPU/service load.
-- **Kiosk autostart & cursor position:** Adjust delays or `wlrctl pointer move 5000 5000` in `~/.config/labwc/autostart` (and `deploy/labwc-autostart`), then reboot with `sudo reboot`.
+**No track recognition**
 
-## Development & Roadmap (`feat/line-audio-gating`)
+- Verify the audio input using `arecord -l` and `alsamixer`.
+- Check the RMS level and gate state at `/meter`.
+- Adjust `VINYL_RMS_THRESHOLD` if necessary.
+- Confirm the Raspberry Pi has internet access for ShazamIO recognition.
 
-- **Baseline (`main`):** Initial `app.py` and `.gitignore` snapshot.
-- **Feature Branch (`feat/line-audio-gating`):** Transitioning from Denon Telnet state gating to RMS audio signal gating, adding repository files (`README.md`, `requirements.txt`), extracting `/meter` and `kiosk.js` frontend assets served via `/static/`, and tuning recognition timing via `systemd` environment overrides.
+**API Offline**
+
+- Check the service status with `systemctl status vinyl-now-playing.service`.
+- Inspect logs with `journalctl -u vinyl-now-playing.service -n 50 --no-pager`.
+- Verify port `8080` is available.
+
+**No album artwork**
+
+- Check whether `cover_url` is populated in `/api/now-playing`.
+- Inspect the browser console for image loading errors.
+- Some artwork hosts restrict cross-origin canvas access, which can prevent dynamic theme color extraction.
+
+**Audio device not found**
+
+- Run `arecord -l` to check the current ALSA card number.
+- ALSA device numbering can change after reboots or when USB devices are reconnected.
+- Update `VINYL_ALSA_DEVICE` in your systemd override if necessary.
+
+**Kiosk doesn't launch**
+
+- Verify desktop autologin is enabled.
+- Check `~/.config/labwc/autostart`.
+- Verify the Chromium startup command.
+- Check that `wlrctl` is installed.
+
+**Audio capture overruns**
+
+- Occasional `[arecord] overrun!!!` messages may occur during startup or periods of high CPU usage.
+- Check whether overruns continue during normal playback.
+- Verify that the Raspberry Pi isn't under excessive CPU load.
 
 ## License
 
