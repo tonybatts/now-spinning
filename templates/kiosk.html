@@ -4,16 +4,66 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Vinyl Now Playing</title>
+  <meta name="theme-color" content="#0b0c0e" />
+
+  <title>NowSpinning</title>
+
   <link rel="stylesheet" href="/static/kiosk.css" />
 </head>
 
 <body>
-  <div id="app" class="idle">
-    <h1>Turntable Idle</h1>
-    <p>Waiting for vinyl playback...</p>
+
+  <!-- Blurred album artwork background -->
+  <div id="backdrop" class="backdrop" aria-hidden="true">
+    <img id="backdrop-img" alt="" />
+    <div class="backdrop-scrim"></div>
   </div>
+
+  <!-- Main application -->
+  <div id="app" class="idle">
+
+    <!-- Idle state -->
+    <div id="idle-message">
+      <h1>Turntable Idle</h1>
+      <p>Waiting for vinyl playback...</p>
+    </div>
+
+    <!-- Now playing card -->
+    <div id="player-card" class="card" hidden>
+
+      <!-- Album artwork -->
+      <div class="art-wrap">
+        <img
+          id="art-img"
+          class="art"
+          alt="Cover Art" />
+
+        <div
+          id="art-placeholder"
+          class="art-placeholder"
+          hidden>
+          Vinyl
+        </div>
+      </div>
+
+      <!-- Track metadata -->
+      <div class="meta">
+        <div class="label">Now Playing</div>
+
+        <div id="track-title" class="title"></div>
+
+        <div id="track-artist" class="artist"></div>
+
+        <div id="track-album" class="album"></div>
+      </div>
+
+    </div>
+
+  </div>
+
+  <!-- Application JavaScript -->
   <script type="module" src="/static/kiosk.js"></script>
+
 </body>
 
 </html>
