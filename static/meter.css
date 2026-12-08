@@ -1,4 +1,4 @@
-/* Universal reset (must be *, not -) so padding/borders stay inside element widths. */
+/* Universal reset */
 * {
   box-sizing: border-box;
   margin: 0;
@@ -6,31 +6,24 @@
 }
 
 :root {
-  /* Surfaces & borders */
   --bg-page: #0b0c0e;
   --bg-panel: #14171d;
   --bg-control-active: #1f2937;
   --border-subtle: #242934;
   --border-control: #262b36;
 
-  /* Text */
   --text-primary: #f3f4f6;
   --text-muted: #9ca3af;
   --text-placeholder: #6b7280;
   --text-link: #93c5fd;
 
-  /* Gate & meter accents */
   --accent-open: #34d399;
   --accent-below: #60a5fa;
   --accent-warn: #fbbf24;
   --accent-error: #f87171;
 
-  /* Layout & sizing */
   --max-width: 480px;
   --stack-gap: 8px;
-  --radius-panel: 16px;
-  --radius-tile: 12px;
-  --art-active-size: min(100%, 200px);
 }
 
 /* Lock viewport to mobile screen height and respect iOS safe areas. */
@@ -60,7 +53,7 @@ body {
 .panel {
   background: var(--bg-panel);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-panel);
+  border-radius: 16px;
   padding: 10px 14px;
 }
 
@@ -76,7 +69,6 @@ body {
   margin-bottom: 3px;
 }
 
-/* Tabular numbers keep digits from shifting as RMS updates every 500ms. */
 .rms-readout {
   font-size: 2rem;
   font-weight: 700;
@@ -117,7 +109,6 @@ body {
   background: var(--accent-below);
 }
 
-/* Positioned dynamically via JS to match the configured silence RMS threshold. */
 .thresh-line {
   position: absolute;
   top: 0;
@@ -126,6 +117,7 @@ body {
   background: var(--accent-warn);
 }
 
+/* Audio gate state and last update. */
 .status-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -135,6 +127,11 @@ body {
 
 .status-grid .panel {
   min-width: 0;
+}
+
+/* Retain legacy JS targets without displaying the removed tiles. */
+.legacy-state {
+  display: none;
 }
 
 .kv-label {
@@ -173,7 +170,7 @@ body {
   text-overflow: ellipsis;
 }
 
-/* Shared layout for the new diagnostics panels. */
+/* Audio diagnostics. */
 .diagnostics-panel {
   flex: 0 0 auto;
   min-width: 0;
@@ -192,7 +189,6 @@ body {
   margin-bottom: 0;
 }
 
-/* Audio peak meter. */
 .peak-readout-row {
   display: flex;
   justify-content: space-between;
@@ -214,6 +210,7 @@ body {
   color: var(--text-placeholder);
   font-size: 0.66rem;
   padding-bottom: 2px;
+  white-space: nowrap;
 }
 
 .peak-bar-track {
@@ -261,7 +258,7 @@ body {
   border-color: rgba(248, 113, 113, 0.4);
 }
 
-/* Shazam recognition status. */
+/* Shazam recognition status and history. */
 .shazam-status.waiting {
   color: var(--text-muted);
 }
@@ -306,7 +303,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 3px;
-  max-height: 100px;
+  max-height: 76px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -379,9 +376,9 @@ body {
   padding: 4px 0;
 }
 
-/* Current match panel takes whatever vertical space remains. */
+/* Current match gets all remaining vertical space. */
 .match-panel {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
@@ -394,6 +391,10 @@ body {
   align-items: center;
   gap: 8px;
   flex: 0 0 auto;
+}
+
+.match-top .eyebrow {
+  margin-bottom: 0;
 }
 
 .seg-toggle {
@@ -420,40 +421,32 @@ body {
   color: var(--text-primary);
 }
 
-/* Default stacked layout for active matches; overridden by .idle when no track is active. */
+/*
+ * Artwork and track information sit side by side.
+ * The artwork stays square and cannot collapse into a thin strip.
+ */
 .match-art-row {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
+  flex-direction: row;
+  justify-content: flex-start;
   align-items: center;
-  text-align: center;
-  gap: 10px;
+  gap: 14px;
   min-height: 0;
   flex: 1 1 auto;
 }
 
-/* Compact horizontal row when idle so the meter stays scannable without empty space. */
-.match-art-row.idle {
-  flex-direction: row;
-  justify-content: flex-start;
-  align-items: center;
-  text-align: left;
-  gap: 12px;
-}
-
 .meter-art,
 .meter-art-placeholder {
-  border-radius: var(--radius-tile);
-  flex-shrink: 0;
+  flex: 0 0 auto;
+  width: clamp(100px, 34vw, 160px);
+  aspect-ratio: 1 / 1;
+  border-radius: 12px;
 }
 
-/* Active track cover art: centered and scaled up to 200px while staying within available height. */
 .meter-art {
-  width: var(--art-active-size);
   max-height: 100%;
-  aspect-ratio: 1 / 1;
   object-fit: cover;
-  background: var(--bg-panel);
+  background: var(--bg-page);
   display: none;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
@@ -463,8 +456,7 @@ body {
 }
 
 .meter-art-placeholder {
-  width: 58px;
-  height: 58px;
+  width: 72px;
   background: var(--bg-page);
   border: 1px solid var(--border-control);
   display: flex;
@@ -478,11 +470,6 @@ body {
 
 .match-meta {
   min-width: 0;
-  width: 100%;
-  flex: 0 1 auto;
-}
-
-.match-art-row.idle .match-meta {
   flex: 1 1 auto;
 }
 
@@ -490,7 +477,7 @@ body {
   font-size: 1.18rem;
   font-weight: 700;
   line-height: 1.22;
-  margin-bottom: 3px;
+  margin-bottom: 4px;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
@@ -502,22 +489,12 @@ body {
   font-size: 0.86rem;
   line-height: 1.32;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
+  -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
 
-.match-art-row.idle .track-title {
-  font-size: 1.02rem;
-  -webkit-line-clamp: 1;
-}
-
-.match-art-row.idle .track-sub {
-  font-size: 0.82rem;
-  -webkit-line-clamp: 1;
-}
-
-/* Scrollable lyrics pane toggled via the Art | Lyrics segmented control. */
+/* Lyrics remain independently scrollable. */
 .meter-lyrics-box {
   flex: 1 1 auto;
   min-height: 0;
@@ -553,7 +530,7 @@ a.back-link {
   flex: 0 0 auto;
 }
 
-/* Tighten the layout on shorter displays while preserving the non-scrolling page. */
+/* Shorter displays: compress diagnostics to protect the artwork area. */
 @media (max-height: 740px) {
   :root {
     --stack-gap: 6px;
@@ -587,15 +564,38 @@ a.back-link {
   }
 
   .shazam-history {
-    max-height: 72px;
+    max-height: 52px;
   }
 
   .match-panel {
     gap: 7px;
   }
 
+  .meter-art {
+    width: clamp(88px, 30vw, 140px);
+  }
+
   .meter-art-placeholder {
-    width: 48px;
-    height: 48px;
+    width: 60px;
+  }
+}
+
+/* Very short screens: keep the match visible and reduce history height. */
+@media (max-height: 620px) {
+  .shazam-history {
+    max-height: 32px;
+  }
+
+  .shazam-history-heading {
+    margin-top: 4px;
+  }
+
+  .diagnostics-panel {
+    padding-top: 6px;
+    padding-bottom: 6px;
+  }
+
+  .meter-art {
+    width: clamp(76px, 26vw, 112px);
   }
 }
