@@ -49,6 +49,44 @@
       </div>
     </div>
 
+    <!-- Audio input diagnostics -->
+    <div class="panel diagnostics-panel">
+      <div class="diagnostics-heading">
+        <div class="eyebrow">Audio Quality</div>
+        <div class="clipping-indicator normal" id="clippingStatus">No Clipping</div>
+      </div>
+
+      <div class="peak-readout-row">
+        <div>
+          <div class="kv-label">Peak Amplitude</div>
+          <div class="kv-val" id="peakVal">0</div>
+        </div>
+        <div class="peak-scale-label">Full scale: 32767</div>
+      </div>
+
+      <div class="peak-bar-track">
+        <div class="peak-bar-fill" id="peakBar"></div>
+      </div>
+
+      <div class="kv-sub" id="clippingSub">Input levels look clean</div>
+    </div>
+
+    <!-- Shazam recognition diagnostics -->
+    <div class="panel diagnostics-panel shazam-panel">
+      <div class="diagnostics-heading">
+        <div class="eyebrow">Shazam Recognition</div>
+        <div class="shazam-status waiting" id="shazamStatus">Waiting</div>
+      </div>
+
+      <div class="kv-sub shazam-sub" id="shazamSub">Waiting for audio</div>
+      <div class="kv-sub shazam-last-match" id="shazamLastMatch">No matches yet</div>
+
+      <div class="shazam-history-heading">Recent Attempts</div>
+      <div class="shazam-history" id="shazamHistory">
+        <div class="shazam-history-empty">No recognition attempts yet</div>
+      </div>
+    </div>
+
     <div class="panel match-panel">
       <div class="match-top">
         <div class="eyebrow" style="margin-bottom: 0;">Current Match</div>
