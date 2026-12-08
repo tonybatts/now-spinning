@@ -8,7 +8,7 @@ Built with Python, ALSA, ShazamIO, and aiohttp.
 
 <p align="center">
   <img src="assets/kiosk.png" width="73%" alt="NowSpinning main kiosk" />
-  <img src="assets/meter.png" width="26%" alt="NowSpinning audio diagnostics" />
+  <img src="assets/meter.jpg" width="26%" alt="NowSpinning audio diagnostics" />
 </p>
 
 <p align="center">
@@ -184,6 +184,7 @@ Replace `2` with your actual card number.
 Press `F4` to switch to capture controls.
 
 Verify that:
+
 - Audio capture is enabled.
 - The capture input isn't muted.
 - Capture gain is set to an appropriate level.
@@ -459,19 +460,19 @@ sudo systemctl restart vinyl-now-playing.service
 
 ### Environment Variables
 
-| Variable | Default | Description |
-|---|---:|---|
-| `VINYL_HOST` | `0.0.0.0` | Server bind address |
-| `VINYL_PORT` | `8080` | Server port |
-| `VINYL_ALSA_DEVICE` | `plughw:2,0` | ALSA capture device |
-| `VINYL_RMS_THRESHOLD` | `150.0` | Audio detection threshold |
-| `VINYL_CLIP_SECONDS` | `6.0` | Audio clip length for recognition |
-| `VINYL_RESCAN_MATCHED_SECONDS` | `7.0` | Rescan interval for matched tracks |
-| `VINYL_RETRY_UNMATCHED_SECONDS` | `4.0` | Retry interval when no match is found |
-| `VINYL_TRACK_GAP_DIP_SECONDS` | `1.2` | Audio dip duration for track gap detection |
-| `VINYL_TRACK_GAP_MIN_SPACING` | `6.0` | Minimum spacing between track gap detections |
-| `VINYL_START_HOLD_SECONDS` | `0.5` | Delay before activating audio detection |
-| `VINYL_IDLE_HOLD_SECONDS` | `15.0` | Delay before returning to idle |
+| Variable                        |      Default | Description                                  |
+| ------------------------------- | -----------: | -------------------------------------------- |
+| `VINYL_HOST`                    |    `0.0.0.0` | Server bind address                          |
+| `VINYL_PORT`                    |       `8080` | Server port                                  |
+| `VINYL_ALSA_DEVICE`             | `plughw:2,0` | ALSA capture device                          |
+| `VINYL_RMS_THRESHOLD`           |      `150.0` | Audio detection threshold                    |
+| `VINYL_CLIP_SECONDS`            |        `6.0` | Audio clip length for recognition            |
+| `VINYL_RESCAN_MATCHED_SECONDS`  |        `7.0` | Rescan interval for matched tracks           |
+| `VINYL_RETRY_UNMATCHED_SECONDS` |        `4.0` | Retry interval when no match is found        |
+| `VINYL_TRACK_GAP_DIP_SECONDS`   |        `1.2` | Audio dip duration for track gap detection   |
+| `VINYL_TRACK_GAP_MIN_SPACING`   |        `6.0` | Minimum spacing between track gap detections |
+| `VINYL_START_HOLD_SECONDS`      |        `0.5` | Delay before activating audio detection      |
+| `VINYL_IDLE_HOLD_SECONDS`       |       `15.0` | Delay before returning to idle               |
 
 ### Network Access
 
