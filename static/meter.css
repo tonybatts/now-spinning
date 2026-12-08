@@ -280,6 +280,11 @@ body {
   color: var(--accent-error);
 }
 
+.clipping-indicator.muted {
+  color: var(--text-muted);
+  border-color: var(--border-control);
+}
+
 .shazam-sub {
   margin-top: 5px;
 }

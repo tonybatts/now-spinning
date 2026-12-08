@@ -194,17 +194,16 @@ function updateAudioDiagnostics(nowPlaying) {
   }
 
   if (elements.clippingStatus) {
-    elements.clippingStatus.classList.remove("normal", "warning");
+    elements.clippingStatus.classList.remove("normal", "warning", "muted");
 
     if (clippingDetected || currentlyClipped || clippedSamples > 0) {
       elements.clippingStatus.textContent = "Clipping Detected";
       elements.clippingStatus.classList.add("warning");
     } else {
       elements.clippingStatus.textContent = "No Clipping";
-      elements.clippingStatus.classList.add("normal");
+      elements.clippingStatus.classList.add(nowPlaying.playing ? "normal" : "muted");
     }
   }
-
   if (elements.clippingSub) {
     if (currentlyClipped) {
       elements.clippingSub.textContent = "Input is clipping right now";
