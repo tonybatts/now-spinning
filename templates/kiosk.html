@@ -1,24 +1,22 @@
-<!doctype html>
-<html lang="en">
-
-<head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <title>Vinyl Now Playing</title>
-  <link rel="stylesheet" href="/static/kiosk.css" />
-</head>
-
-<body>
-  <div id="backdrop" class="backdrop" aria-hidden="true">
-    <img id="backdrop-img" alt="" />
-    <div class="backdrop-scrim"></div>
-  </div>
-
-  <div id="app" class="idle">
+<div id="app" class="idle">
+  <div id="idle-message">
     <h1>Turntable Idle</h1>
     <p>Waiting for vinyl playback...</p>
   </div>
-  <script type="module" src="/static/kiosk.js"></script>
-</body>
 
-</html>
+  <div id="player-card" class="card" hidden>
+    <div class="art-wrap">
+      <img id="art-img" class="art" alt="Cover Art" />
+      <div id="art-placeholder" class="art-placeholder" hidden>
+        Vinyl
+      </div>
+    </div>
+
+    <div class="meta">
+      <div class="label">Now Playing</div>
+      <div id="track-title" class="title"></div>
+      <div id="track-artist" class="artist"></div>
+      <div id="track-album" class="album"></div>
+    </div>
+  </div>
+</div>
