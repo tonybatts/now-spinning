@@ -8,6 +8,7 @@ let activeBottomMode = "art";
 let lastLyricsKey = "";
 let lastShazamHistoryKey = "";
 let apiReachable = true;
+let failedCoverUrl = "";
 
 // Cache DOM nodes once at startup rather than querying on every 500ms tick.
 const elements = {
@@ -63,20 +64,27 @@ function setBottomMode(mode) {
 function updateMeterArt(coverUrl, isPlaying) {
   const hasArt = Boolean(isPlaying && coverUrl);
 
-  // Toggling .idle switches #matchArtView between compact idle row and centered active card.
   elements.matchArtView.classList.toggle("idle", !hasArt);
 
-  if (hasArt) {
-    // Only update src when the URL changes so polling doesn't re-trigger image decoding.
-    if (elements.meterArt.getAttribute("src") !== coverUrl) {
-      elements.meterArt.setAttribute("src", coverUrl);
-    }
+  if (!hasArt) {
+    showMeterArtPlaceholder();
+    return;
+  }
 
-    elements.meterArt.classList.add("visible");
-    elements.meterArtPlaceholder.style.display = "none";
+  // A new URL gives us another opportunity to load artwork.
+  if (coverUrl !== failedCoverUrl) {
+    failedCoverUrl = "";
   } else {
     showMeterArtPlaceholder();
+    return;
   }
+
+  if (elements.meterArt.getAttribute("src") !== coverUrl) {
+    elements.meterArt.setAttribute("src", coverUrl);
+  }
+
+  elements.meterArt.classList.add("visible");
+  elements.meterArtPlaceholder.style.display = "none";
 }
 
 function renderLyricsStatusMessage(message) {
@@ -414,7 +422,10 @@ async function pollMeter() {
   }
 }
 
-elements.meterArt.addEventListener("error", showMeterArtPlaceholder);
+elements.meterArt.addEventListener("error", () => {
+  failedCoverUrl = elements.meterArt.getAttribute("src") || "";
+  showMeterArtPlaceholder();
+});
 elements.btnArtMode.addEventListener("click", () => setBottomMode("art"));
 elements.btnLyricsMode.addEventListener("click", () => setBottomMode("lyrics"));
 
