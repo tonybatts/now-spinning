@@ -7,8 +7,8 @@ Built with Python, ALSA, ShazamIO, and aiohttp.
 ## Interface Preview
 
 <p align="center">
-  <img src="assets/kiosk.png" width="73%" alt="NowSpinning main kiosk" />
-  <img src="assets/meter.jpg" width="26%" alt="NowSpinning audio diagnostics" />
+  <img src="assets/kiosk.png" width="75%" alt="NowSpinning main kiosk" />
+  <img src="assets/meter.jpg" width="23%" alt="NowSpinning audio diagnostics" />
 </p>
 
 <p align="center">
