@@ -27,8 +27,6 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 
-logging.getLogger("shazamio.request").setLevel(logging.WARNING)
-
 shazam_request_logger = logging.getLogger("shazamio.request")
 shazam_request_logger.setLevel(logging.WARNING)
 
@@ -59,9 +57,10 @@ RATE_LIMIT_BACKOFF_SECONDS = float(
 
 LRCLIB_USER_AGENT = os.getenv(
     "VINYL_LYRICS_USER_AGENT",
-    "VinylPlayer/1.0 (https://github.com/tonybatts/vinyl-player)",
+    "NowSpinning/1.0 (https://github.com/tonybatts/now-spinning)",
 )
 
+DEV_MODE = os.getenv("VINYL_DEV_MODE", "").lower() in {"1", "true", "yes", "on"}
 HOST = os.getenv("VINYL_HOST", "0.0.0.0")
 PORT = int(os.getenv("VINYL_PORT", "8080"))
 
@@ -261,9 +260,12 @@ class NowPlayingService:
             retry_all_server_errors=False,
         )
 
-        http_client = HTTPClient(retry_options=retry_options)
+        if DEV_MODE:
+            self.shazam = None
+        else:
+            http_client = HTTPClient(retry_options=retry_options)
+            self.shazam = Shazam(http_client=http_client)
 
-        self.shazam = Shazam(http_client=http_client)
         self._recognition_count = 0
         self.state: Dict[str, Any] = {
             "playing": False,
@@ -712,6 +714,86 @@ class NowPlayingService:
             )
         )
 
+    async def simulation_loop(self) -> None:
+        """Cycle through sample tracks for local UI development."""
+        tracks = [
+            (
+                "Dreams",
+                "Fleetwood Mac",
+                "Rumours",
+                "https://images.unsplash.com/photo-1511379938547-c1f69419868d?auto=format&fit=crop&w=900&q=85",
+            ),
+            (
+                "Time",
+                "Pink Floyd",
+                "The Dark Side of the Moon",
+                "https://images.unsplash.com/photo-1470225620780-dba8ba36b745?auto=format&fit=crop&w=900&q=85",
+            ),
+            (
+                "Come Together",
+                "The Beatles",
+                "Abbey Road",
+                "https://images.unsplash.com/photo-1493225457124-a3eb161ffa5f?auto=format&fit=crop&w=900&q=85",
+            ),
+        ]
+        lyrics = [
+            "Sample lyric line one",
+            "Sample lyric line two",
+            "Sample lyric line three",
+            "Local development mode — simulated lyrics",
+        ]
+        print("[dev] simulation enabled; ALSA and Shazam are disabled")
+        index = 0
+        while True:
+            # Brief idle period lets the kiosk's idle screen be tested.
+            self._set_idle(0.0, "development simulation idle")
+            self.state.update(
+                {
+                    "peak": 0,
+                    "peak_percent": 0.0,
+                    "clipped": False,
+                    "clipped_samples_5s": 0,
+                    "clipping_detected": False,
+                    "threshold": RMS_THRESHOLD,
+                }
+            )
+            await asyncio.sleep(6)
+
+            title, artist, album, cover_url = tracks[index % len(tracks)]
+            index += 1
+            now = int(time.time())
+            self.state.update(
+                {
+                    "playing": True,
+                    "gate_state": "active",
+                    "title": title,
+                    "artist": artist,
+                    "album": album,
+                    "cover_url": cover_url,
+                    "lyrics": list(lyrics),
+                    "rms": round(RMS_THRESHOLD * 1.8, 1),
+                    "peak": 8200 + (index * 1300) % 12000,
+                    "peak_percent": round(
+                        (8200 + (index * 1300) % 12000) / 32768 * 100, 1
+                    ),
+                    "clipped": False,
+                    "clipped_samples_5s": 0,
+                    "clipping_detected": False,
+                    "threshold": RMS_THRESHOLD,
+                    "updated_at": now,
+                }
+            )
+            self.state["shazam_last_attempt"] = now
+            self._record_shazam_result(
+                "matched",
+                420,
+                title=title,
+                artist=artist,
+            )
+            self._has_match = True
+            self._last_track_key = (title, artist)
+            await asyncio.sleep(18)
+
     async def recognition_loop(self) -> None:
         """Continuously read PCM chunks, evaluate RMS gating, and schedule lookups."""
         bytes_per_frame = 2 * CHANNELS
@@ -854,7 +936,8 @@ async def handle_now_playing(request: web.Request) -> web.Response:
 
 async def start_background_tasks(app: web.Application) -> None:
     service: NowPlayingService = app["service"]
-    app["recognition_task"] = asyncio.create_task(service.recognition_loop())
+    loop = service.simulation_loop() if DEV_MODE else service.recognition_loop()
+    app["recognition_task"] = asyncio.create_task(loop)
 
 
 async def cleanup_background_tasks(app: web.Application) -> None:
@@ -888,6 +971,7 @@ def create_app() -> web.Application:
 if __name__ == "__main__":
     print(
         f"Starting Vinyl Now Playing on http://127.0.0.1:{PORT} "
-        f"(device={ALSA_DEVICE}, rms>={RMS_THRESHOLD}, start_hold={START_HOLD_SECONDS}s, idle_hold={IDLE_HOLD_SECONDS}s)"
+        f"(mode={'development simulator' if DEV_MODE else 'ALSA'}, device={ALSA_DEVICE}, "
+        f"rms>={RMS_THRESHOLD}, start_hold={START_HOLD_SECONDS}s, idle_hold={IDLE_HOLD_SECONDS}s)"
     )
     web.run_app(create_app(), host=HOST, port=PORT, print=None)
